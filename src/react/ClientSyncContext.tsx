@@ -1047,6 +1047,10 @@ export function ClientSyncProvider({
   );
 }
 
+export function useOptionalClientSync(): IClientSyncContextValue | null {
+  return useContext(ClientSyncContext);
+}
+
 export function useClientSync(): IClientSyncContextValue {
   const ctx = useContext(ClientSyncContext);
   if (!ctx) {
