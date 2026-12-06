@@ -1,0 +1,208 @@
+import { shouldSyncTable } from '../tables/tableFilter.js';
+import type { createGDriveTransport } from './gdriveTransport.js';
+import type {
+  createLocalTransport,
+  ILocalSyncFolderHandle,
+} from './localTransport.js';
+import { resolveRuntimeTables, type ISyncProviderRuntime } from './runtime.js';
+import type {
+  DivergenceStatus,
+  IDeltaLog,
+  IFieldConflict,
+  IRecordConflict,
+} from './types.js';
+
+export function evaluateDivergence(params: {
+  pendingCount: number;
+  remoteDeltasCount: number;
+  conflictsCount: number;
+}): DivergenceStatus {
+  const { pendingCount, remoteDeltasCount, conflictsCount } = params;
+  if (conflictsCount > 0) return 'CONFLICT_REVIEW_NEEDED';
+  if (pendingCount === 0 && remoteDeltasCount === 0) return 'IN_SYNC';
+  if (pendingCount === 0 && remoteDeltasCount > 0) return 'FAST_PULL';
+  if (pendingCount > 0 && remoteDeltasCount === 0) return 'CLEAN_PUSH';
+  return 'AUTO_MERGEABLE';
+}
+
+export function detectDeltaConflicts(
+  localPending: IDeltaLog[],
+  remoteDeltas: IDeltaLog[],
+  isResolved: (delta: IDeltaLog) => boolean = () => false,
+): {
+  conflicts: IRecordConflict[];
+  autoMergeableDeltas: IDeltaLog[];
+  safeRemoteDeltas: IDeltaLog[];
+  localOnlyDeltas: IDeltaLog[];
+} {
+  const localByRecord = new Map<string, IDeltaLog>();
+  for (const d of localPending) {
+    localByRecord.set(`${d.table}:${d.data.id}`, d);
+  }
+
+  const conflicts: IRecordConflict[] = [];
+  const autoMergeableDeltas: IDeltaLog[] = [];
+  const safeRemoteDeltas: IDeltaLog[] = [];
+  const conflictedKeys = new Set<string>();
+
+  for (const remote of remoteDeltas) {
+    if (isResolved(remote)) continue;
+    const key = `${remote.table}:${remote.data.id}`;
+    const local = localByRecord.get(key);
+    if (!local) {
+      safeRemoteDeltas.push(remote);
+      continue;
+    }
+
+    const fieldConflicts: IFieldConflict[] = [];
+    const allFields = new Set([
+      ...Object.keys(local.data || {}),
+      ...Object.keys(remote.data || {}),
+    ]);
+    for (const field of allFields) {
+      if (field === 'id' || field === 'updated_at') continue;
+      const lv = local.data[field];
+      const rv = remote.data[field];
+      if (lv !== undefined && rv !== undefined && JSON.stringify(lv) !== JSON.stringify(rv)) {
+        fieldConflicts.push({
+          fieldName: field,
+          fieldLabel: field,
+          localValue: lv,
+          remoteValue: rv,
+        });
+      }
+    }
+
+    if (fieldConflicts.length > 0 || local.action !== remote.action) {
+      conflictedKeys.add(key);
+      conflicts.push({
+        table: remote.table,
+        recordId: remote.data.id,
+        displayTitle: String(remote.data.description || remote.data.name || remote.data.id),
+        conflicts: fieldConflicts,
+        localData: local.data,
+        remoteData: remote.data,
+      });
+    } else {
+      autoMergeableDeltas.push(remote);
+    }
+  }
+
+  const localOnlyDeltas = localPending.filter(
+    (d) => !conflictedKeys.has(`${d.table}:${d.data.id}`),
+  );
+
+  return {
+    conflicts,
+    autoMergeableDeltas,
+    safeRemoteDeltas,
+    localOnlyDeltas,
+  };
+}
+
+export function getAppliedDeltaSet(storageKey: string | null): Set<string> {
+  if (!storageKey || typeof localStorage === 'undefined') return new Set();
+  try {
+    const raw = localStorage.getItem(storageKey);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function saveAppliedDeltaSet(
+  storageKey: string | null,
+  appliedSet: Set<string>,
+): void {
+  if (!storageKey || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(Array.from(appliedSet)));
+  } catch {}
+}
+
+export function createDivergenceGuard(runtime: ISyncProviderRuntime) {
+  function applyDeltaList(
+    deltas: IDeltaLog[],
+    channel: 'local' | 'drive',
+  ): number {
+    const tables = resolveRuntimeTables(runtime.tables);
+    let applied = 0;
+    for (const delta of deltas) {
+      const tableDef = tables.find((t) => t.name === delta.table);
+      if (
+        !tableDef ||
+        !shouldSyncTable(tableDef, runtime.isTableEnabled, {
+          channel,
+          mode: 'pull',
+        })
+      ) {
+        continue;
+      }
+      if (delta.action === 'UPSERT') {
+        tableDef.applyRemoteUpsert(
+          delta.data,
+          runtime.engine.executeSql,
+          runtime.store,
+        );
+        applied++;
+      } else if (delta.action === 'DELETE') {
+        tableDef.applyRemoteDelete(
+          delta.data.id,
+          runtime.engine.executeSql,
+          runtime.store,
+          delta.data,
+        );
+        applied++;
+      }
+    }
+    if (applied > 0) {
+      runtime.store.notify();
+    }
+    return applied;
+  }
+
+  return {
+    evaluateDivergence,
+    detectDeltaConflicts,
+    getAppliedDeltaSet,
+    saveAppliedDeltaSet,
+    applyDeltaList,
+  };
+}
+
+export function createUnifiedCompaction(
+  localTransport: ReturnType<typeof createLocalTransport>,
+  gdriveTransport: ReturnType<typeof createGDriveTransport>,
+) {
+  async function compactAll(options: {
+    localFolder?: ILocalSyncFolderHandle | null;
+    drive?: {
+      dataFolderId: string;
+      deltasFolderId: string;
+      archiveFolderId: string;
+      accessToken: string;
+    } | null;
+  }) {
+    const results: {
+      localDeleted: number;
+      driveDeleted: number;
+    } = { localDeleted: 0, driveDeleted: 0 };
+
+    if (options.localFolder?.handle) {
+      const res = await localTransport.compactLocalDeltas(options.localFolder);
+      results.localDeleted = res.deletedCount;
+    }
+    if (options.drive) {
+      const res = await gdriveTransport.compactRemoteDeltas(
+        options.drive.dataFolderId,
+        options.drive.deltasFolderId,
+        options.drive.archiveFolderId,
+        options.drive.accessToken,
+      );
+      results.driveDeleted = res.deletedCount;
+    }
+    return results;
+  }
+
+  return { compactAll };
+}
