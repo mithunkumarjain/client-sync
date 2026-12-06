@@ -1168,7 +1168,8 @@ export function ClientSyncProvider({
       driveEmail: driveSession?.userEmail ?? null,
       drivePendingCount,
       lastDriveSyncAt,
-      totalPendingCount: localPendingCount + drivePendingCount,
+      totalPendingCount:
+        (localEnabled ? localPendingCount : 0) + (driveEnabled ? drivePendingCount : 0),
       overallStatus,
       lastError,
       supportsLocalFs: supportsLocalFileSystemAccess(),
