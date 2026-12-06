@@ -281,7 +281,7 @@ export function createGDriveTransport(runtime: ISyncProviderRuntime) {
     dataFolderId: string,
     accessToken: string,
   ): Promise<void> {
-    const bytes = engine.exportDatabaseBuffer();
+    const bytes = engine.exportDatabaseBuffer('drive');
     const existing = await findRemoteDatabase(
       dataFolderId,
       constants.FILE_DRIVE_MASTER_SQLITE,
@@ -347,7 +347,7 @@ export function createGDriveTransport(runtime: ISyncProviderRuntime) {
       accessToken,
     );
 
-    const bytes = engine.exportDatabaseBuffer();
+    const bytes = engine.exportDatabaseBuffer('drive');
     const existingMaster = await findRemoteDatabase(
       dataFolderId,
       constants.FILE_DRIVE_MASTER_SQLITE,

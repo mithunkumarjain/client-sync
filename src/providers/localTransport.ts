@@ -239,7 +239,7 @@ export function createLocalTransport(runtime: ISyncProviderRuntime) {
     const dataDir = await folder.handle.getDirectoryHandle(constants.DIR_DATA, {
       create: true,
     });
-    const bytes = engine.exportDatabaseBuffer();
+    const bytes = engine.exportDatabaseBuffer('local');
     const dbFh = await dataDir.getFileHandle(constants.FILE_LOCAL_BASELINE_SQLITE, {
       create: true,
     });

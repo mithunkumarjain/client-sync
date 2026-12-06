@@ -132,6 +132,7 @@ describe('@mithunkumarjain/client-sync/providers', () => {
       ],
     );
     expect(conflictResult.conflicts).toHaveLength(1);
+    expect(conflictResult.conflicts[0].displayTitle).toBe('RemoteTitle');
     expect(conflictResult.conflicts[0].conflicts[0].fieldName).toBe('title');
 
     const store: ISyncStore = {

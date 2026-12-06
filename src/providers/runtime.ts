@@ -14,7 +14,7 @@ import type { createVaultStore } from './vaultStore.js';
 export interface ISyncEngineAdapter {
   queryRows: SqlQueryRunner;
   executeSql: SqlExecutor;
-  exportDatabaseBuffer: () => Uint8Array;
+  exportDatabaseBuffer: (channel?: SyncProviderChannel) => Uint8Array;
   importDatabaseBuffer: (buffer: Uint8Array, store?: ISyncStore) => Promise<void>;
   getClientId: () => string;
   getPendingDeltas: (channel?: SyncProviderChannel) => IDeltaQueueItem[];

@@ -78,7 +78,12 @@ export function detectDeltaConflicts(
       conflicts.push({
         table: remote.table,
         recordId: remote.data.id,
-        displayTitle: String(remote.data.description || remote.data.name || remote.data.id),
+        displayTitle: String(
+          remote.data.title ||
+            remote.data.name ||
+            remote.data.description ||
+            remote.data.id,
+        ),
         conflicts: fieldConflicts,
         localData: local.data,
         remoteData: remote.data,

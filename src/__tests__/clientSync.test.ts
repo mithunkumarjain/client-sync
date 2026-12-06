@@ -152,6 +152,13 @@ describe('@mithunkumarjain/client-sync core engine', () => {
     );
     const digestWithPrefs = await engine.computeContentDigest();
     expect(digestWithPrefs).not.toBe(digestWithoutPrefs);
+
+    optionalEnabled = false;
+    const exportedDrive = engine.exportDatabaseBuffer('drive');
+    const parsedExport = JSON.parse(new TextDecoder().decode(exportedDrive)) as Record<string, unknown>;
+    expect(Object.keys(parsedExport)).toContain('items');
+    expect(Object.keys(parsedExport)).not.toContain('prefs');
+    expect(Object.keys(parsedExport)).not.toContain('local_cache');
   });
 
   it('isolates pending deltas between two scopeKeys in localStorage', () => {

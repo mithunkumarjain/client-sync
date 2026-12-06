@@ -425,12 +425,19 @@ export class ClientDbEngine {
     return this.initPromise;
   }
 
-  public exportDatabaseBuffer(): Uint8Array {
+  public exportDatabaseBuffer(channel?: SyncProviderChannel): Uint8Array {
     if (!this.dbInstance) throw new Error('SQLite WASM DB not initialized');
     const sqlite3 = this.sqlite3Instance as any;
+    const allTables = this.getTables();
+    const exportableTables = filterSyncableTables(
+      allTables,
+      this.config.isTableEnabled,
+      { channel, mode: 'export' },
+    );
+    const hasExcludedTables = exportableTables.length < allTables.length;
     let buffer: Uint8Array | null = null;
 
-    if (typeof sqlite3?.capi?.sqlite3_js_db_export === 'function') {
+    if (!hasExcludedTables && typeof sqlite3?.capi?.sqlite3_js_db_export === 'function') {
       try {
         buffer = sqlite3.capi.sqlite3_js_db_export(
           this.dbInstance.pointer ?? this.dbInstance,
@@ -442,11 +449,6 @@ export class ClientDbEngine {
 
     if (!buffer) {
       const dumpData: Record<string, any[]> = {};
-      const exportableTables = filterSyncableTables(
-        this.getTables(),
-        this.config.isTableEnabled,
-        { mode: 'export' },
-      );
       for (const table of exportableTables) {
         dumpData[table.name] = table.exportRows(this.queryRows);
       }
@@ -456,11 +458,13 @@ export class ClientDbEngine {
       buffer = new TextEncoder().encode(JSON.stringify(dumpData));
     }
 
-    void saveToIndexedDB(
-      this.keys.indexedDbStoreName,
-      this.keys.indexedDbStorageKey,
-      buffer,
-    ).catch(() => {});
+    if (!hasExcludedTables && !channel) {
+      void saveToIndexedDB(
+        this.keys.indexedDbStoreName,
+        this.keys.indexedDbStorageKey,
+        buffer,
+      ).catch(() => {});
+    }
 
     return buffer;
   }

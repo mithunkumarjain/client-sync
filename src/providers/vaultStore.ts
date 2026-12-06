@@ -6,8 +6,7 @@ export interface IVaultEntry {
   buffer: Uint8Array;
   fileSizeBytes: number;
   contentDigest: string;
-  transactionCount?: number;
-  categoryCount?: number;
+  entityCounts?: Record<string, number>;
 }
 
 const VAULT_DB_VERSION = 2;
@@ -23,8 +22,7 @@ function toMetadataEntry(entry: IVaultEntry): IVaultEntry {
     buffer: new Uint8Array(0),
     fileSizeBytes: entry.fileSizeBytes,
     contentDigest: entry.contentDigest,
-    transactionCount: entry.transactionCount,
-    categoryCount: entry.categoryCount,
+    entityCounts: entry.entityCounts,
   };
 }
 

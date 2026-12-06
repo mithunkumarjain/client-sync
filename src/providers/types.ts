@@ -120,8 +120,7 @@ export interface ISafeSyncSnapshotMetadata {
   type: SafeSyncSnapshotType;
   dateStr: string;
   timestampMs: number;
-  transactionCount: number;
-  categoryCount: number;
+  entityCounts?: Record<string, number>;
   fileSizeBytes: number;
   contentDigest: string;
   driveFileId?: string;
@@ -191,14 +190,7 @@ export interface IRecordConflict {
   displayTitle: string;
   localTitle?: string;
   remoteTitle?: string;
-  dateStr?: string;
-  localDateStr?: string;
-  remoteDateStr?: string;
-  amount?: number;
-  localAmount?: number;
-  remoteAmount?: number;
-  accountName?: string;
-  currency?: string;
+  metadata?: Record<string, unknown>;
   conflicts: IFieldConflict[];
   localData: Record<string, any>;
   remoteData: Record<string, any>;
