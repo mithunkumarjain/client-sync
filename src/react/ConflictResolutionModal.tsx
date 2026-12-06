@@ -11,6 +11,8 @@ export interface ConflictResolutionModalProps {
   onClose?: () => void;
 }
 
+const EMPTY_CONFLICTS: IRecordConflict[] = [];
+
 export function ConflictResolutionModal({
   isOpen: explicitOpen,
   conflicts: explicitConflicts,
@@ -20,7 +22,7 @@ export function ConflictResolutionModal({
 }: ConflictResolutionModalProps) {
   const sync = useClientSync();
   const payload = sync.conflictPayload;
-  const conflicts = explicitConflicts ?? payload?.conflicts ?? [];
+  const conflicts = explicitConflicts ?? payload?.conflicts ?? EMPTY_CONFLICTS;
   const isOpen = explicitOpen ?? Boolean(payload && conflicts.length > 0);
   const autoMergedCount = explicitAutoMerged ?? payload?.autoMergedCount ?? 0;
 

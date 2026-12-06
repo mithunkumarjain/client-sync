@@ -208,10 +208,21 @@ export function ClientSyncProvider({
   const [isResolvingConflicts, setIsResolvingConflicts] = useState(false);
 
   const renewalAttemptedRef = useRef(false);
+  const hasBootedRef = useRef(false);
   const lastFocusSyncMsRef = useRef(0);
   const localSyncingRef = useRef(false);
   const driveSyncingRef = useRef(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tablesRef = useRef(tables);
+  tablesRef.current = tables;
+  const isTableEnabledRef = useRef(isTableEnabled);
+  isTableEnabledRef.current = isTableEnabled;
+  const getSnapshotMetricsRef = useRef(getSnapshotMetrics);
+  getSnapshotMetricsRef.current = getSnapshotMetrics;
+  const onConflictsDetectedRef = useRef(onConflictsDetected);
+  onConflictsDetectedRef.current = onConflictsDetected;
+  const onAfterSyncRef = useRef(onAfterSync);
+  onAfterSyncRef.current = onAfterSync;
   const driveFoldersRef = useRef<{
     dataFolderId: string;
     deltasFolderId: string;
@@ -239,13 +250,17 @@ export function ClientSyncProvider({
       scopeKey,
       constants,
       engine,
-      tables,
-      isTableEnabled,
+      tables: () =>
+        typeof tablesRef.current === 'function'
+          ? tablesRef.current()
+          : tablesRef.current,
+      isTableEnabled: (name, ctx) =>
+        isTableEnabledRef.current ? isTableEnabledRef.current(name, ctx) : true,
       store,
       vaultStore,
       diagnostics,
     }),
-    [appName, storagePrefix, scopeKey, constants, engine, tables, isTableEnabled, store, vaultStore, diagnostics],
+    [appName, storagePrefix, scopeKey, constants, engine, store, vaultStore, diagnostics],
   );
 
   const localTransport = useMemo(() => createLocalTransport(runtime), [runtime]);
@@ -282,7 +297,7 @@ export function ClientSyncProvider({
     async (type: IVaultEntry['type'], filename: string): Promise<IVaultEntry> => {
       const buffer = engine.exportDatabaseBuffer();
       const contentDigest = await engine.computeContentDigest();
-      const metrics = getSnapshotMetrics ? getSnapshotMetrics() : {};
+      const metrics = getSnapshotMetricsRef.current ? getSnapshotMetricsRef.current() : {};
       return {
         filename,
         type,
@@ -294,7 +309,7 @@ export function ClientSyncProvider({
         entityCounts: metrics.entityCounts,
       };
     },
-    [engine, getSnapshotMetrics],
+    [engine],
   );
 
   const capturePreSyncSnapshot = useCallback(async () => {
@@ -423,7 +438,10 @@ export function ClientSyncProvider({
         if (!baseline) {
           await localTransport.writeLocalBaseline(folder);
         } else {
-          const resolvedTables = typeof tables === 'function' ? tables() : tables;
+          const resolvedTables =
+            typeof tablesRef.current === 'function'
+              ? tablesRef.current()
+              : tablesRef.current;
           let localRowCount = 0;
           for (const t of resolvedTables) {
             try {
@@ -455,8 +473,8 @@ export function ClientSyncProvider({
           }
         }
 
-        if (onAfterSync) {
-          await onAfterSync({ provider: 'local', folder });
+        if (onAfterSyncRef.current) {
+          await onAfterSyncRef.current({ provider: 'local', folder });
         }
         void captureDailyMilestoneIfMissing();
         const nowIso = new Date().toISOString();
@@ -490,9 +508,7 @@ export function ClientSyncProvider({
       engine,
       localLastSyncKey,
       localTransport,
-      onAfterSync,
       refreshCounts,
-      tables,
     ],
   );
 
@@ -533,7 +549,7 @@ export function ClientSyncProvider({
               localOnlyDeltas: detection.localOnlyDeltas,
             };
             setConflictPayload(payload);
-            onConflictsDetected?.(payload);
+            onConflictsDetectedRef.current?.(payload);
             setDriveStatus('SYNCED');
             return;
           }
@@ -576,8 +592,8 @@ export function ClientSyncProvider({
           } catch {}
         }
 
-        if (onAfterSync) {
-          await onAfterSync({
+        if (onAfterSyncRef.current) {
+          await onAfterSyncRef.current({
             provider: 'drive',
             accessToken: session.accessToken,
             dataFolderId: folders.dataFolderId,
@@ -611,8 +627,6 @@ export function ClientSyncProvider({
       engine,
       gdriveTransport,
       isOnline,
-      onAfterSync,
-      onConflictsDetected,
       refreshCounts,
       storagePrefix,
     ],
@@ -701,6 +715,8 @@ export function ClientSyncProvider({
   ]);
 
   useEffect(() => {
+    if (hasBootedRef.current) return;
+    hasBootedRef.current = true;
     void (async () => {
       const restored = await localTransport.restoreLocalSyncFolderHandle();
       if (restored.folder) {
