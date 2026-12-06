@@ -64,6 +64,13 @@ export interface ClientSyncProviderProps {
   debouncePushMs?: number;
   getSnapshotMetrics?: () => { entityCounts?: Record<string, number> };
   onConflictsDetected?: (payload: IClientSyncConflictPayload) => void;
+  onAfterSync?: (ctx: {
+    provider: 'local' | 'drive';
+    folder?: ILocalSyncFolderHandle;
+    accessToken?: string;
+    dataFolderId?: string;
+  }) => Promise<void> | void;
+  autoCompact?: boolean;
   children: React.ReactNode;
 }
 
@@ -157,6 +164,8 @@ export function ClientSyncProvider({
   debouncePushMs = DEFAULT_DEBOUNCE_PUSH_MS,
   getSnapshotMetrics,
   onConflictsDetected,
+  onAfterSync,
+  autoCompact = true,
   children,
 }: ClientSyncProviderProps) {
   const localEnabledKey = `${storagePrefix}_local_sync_enabled`;
@@ -427,8 +436,28 @@ export function ClientSyncProvider({
             await localTransport.hydrateFromLocalBaseline(folder);
           }
           await localTransport.pullAndApplyLocalDeltas(folder, baseline.dataset_id);
+          if (autoCompact) {
+            try {
+              const dataDir = await folder.handle?.getDirectoryHandle(constants.DIR_DATA, { create: false });
+              const deltasDir = await dataDir?.getDirectoryHandle(constants.DIR_DELTAS, { create: false });
+              let deltaCount = 0;
+              if (deltasDir) {
+                for await (const entry of (deltasDir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+                  if (entry.kind === 'file' && entry.name.endsWith('.json') && !entry.name.endsWith('.tmp')) {
+                    deltaCount++;
+                  }
+                }
+              }
+              if (localTransport.isLocalCompactionRequired(baseline, deltaCount)) {
+                await localTransport.compactLocalDeltas(folder);
+              }
+            } catch {}
+          }
         }
 
+        if (onAfterSync) {
+          await onAfterSync({ provider: 'local', folder });
+        }
         void captureDailyMilestoneIfMissing();
         const nowIso = new Date().toISOString();
         setLastLocalSyncAt(nowIso);
@@ -453,12 +482,15 @@ export function ClientSyncProvider({
       }
     },
     [
+      autoCompact,
       captureDailyMilestoneIfMissing,
       capturePreSyncSnapshot,
+      constants,
       diagnostics,
       engine,
       localLastSyncKey,
       localTransport,
+      onAfterSync,
       refreshCounts,
       tables,
     ],
@@ -527,6 +559,30 @@ export function ClientSyncProvider({
         }
         divergenceGuard.saveAppliedDeltaSet(appliedKey, appliedSet);
 
+        if (autoCompact && remoteDeltas.length > 0) {
+          try {
+            const manifest = await gdriveTransport.readManifest(
+              folders.dataFolderId,
+              session.accessToken,
+            );
+            if (gdriveTransport.isCompactionRequired(manifest, remoteDeltas.length)) {
+              await gdriveTransport.compactRemoteDeltas(
+                folders.dataFolderId,
+                folders.deltasFolderId,
+                folders.archiveFolderId,
+                session.accessToken,
+              );
+            }
+          } catch {}
+        }
+
+        if (onAfterSync) {
+          await onAfterSync({
+            provider: 'drive',
+            accessToken: session.accessToken,
+            dataFolderId: folders.dataFolderId,
+          });
+        }
         void captureDailyMilestoneIfMissing();
         const nowIso = new Date().toISOString();
         setLastDriveSyncAt(nowIso);
@@ -547,6 +603,7 @@ export function ClientSyncProvider({
       }
     },
     [
+      autoCompact,
       captureDailyMilestoneIfMissing,
       diagnostics,
       divergenceGuard,
@@ -554,6 +611,7 @@ export function ClientSyncProvider({
       engine,
       gdriveTransport,
       isOnline,
+      onAfterSync,
       onConflictsDetected,
       refreshCounts,
       storagePrefix,
