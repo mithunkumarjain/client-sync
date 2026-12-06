@@ -84,9 +84,127 @@ function statusBadgeStyle(status: UnifiedSyncStatus): React.CSSProperties {
   };
 }
 
+function formatTimestamp(iso: string | null): string {
+  if (!iso) return 'Never';
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return parsed.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+const primaryBtnStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '6px',
+  padding: '6px 12px',
+  borderRadius: '6px',
+  border: '1px solid transparent',
+  background: 'var(--primary, #2563eb)',
+  color: 'var(--primary-text, #ffffff)',
+  fontSize: '12px',
+  fontWeight: 600,
+  cursor: 'pointer',
+  lineHeight: 1.3,
+};
+
+const secondaryBtnStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '6px',
+  padding: '6px 12px',
+  borderRadius: '6px',
+  border: '1px solid var(--border-color, #d4d4d8)',
+  background: 'var(--bg-card, #ffffff)',
+  color: 'var(--text-primary, #18181b)',
+  fontSize: '12px',
+  fontWeight: 500,
+  cursor: 'pointer',
+  lineHeight: 1.3,
+};
+
+const ghostBtnStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '6px',
+  padding: '6px 8px',
+  borderRadius: '6px',
+  border: '1px solid var(--border-color, #e4e4e7)',
+  background: 'transparent',
+  color: 'var(--text-secondary, #52525b)',
+  fontSize: '12px',
+  fontWeight: 500,
+  cursor: 'pointer',
+  lineHeight: 1.3,
+};
+
+const chipMetaStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: '4px',
+  padding: '2px 8px',
+  borderRadius: '6px',
+  background: 'var(--bg-subtle, #f4f4f5)',
+  border: '1px solid var(--border-color, #e4e4e7)',
+  color: 'var(--text-primary, #18181b)',
+  fontSize: '11.5px',
+  fontWeight: 500,
+};
+
+function ToggleSwitch({
+  checked,
+  label,
+  onChange,
+}: {
+  checked: boolean;
+  label: string;
+  onChange: (next: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      style={{
+        position: 'relative',
+        width: '40px',
+        height: '22px',
+        borderRadius: '9999px',
+        background: checked ? 'var(--primary, #2563eb)' : 'var(--border-color, #cbd5e1)',
+        border: 'none',
+        cursor: 'pointer',
+        padding: 0,
+        transition: 'background 0.2s ease',
+        flexShrink: 0,
+      }}
+    >
+      <span
+        style={{
+          position: 'absolute',
+          top: '2px',
+          left: checked ? '20px' : '2px',
+          width: '18px',
+          height: '18px',
+          borderRadius: '50%',
+          background: '#ffffff',
+          boxShadow: '0 1px 3px rgba(0, 0, 0, 0.2)',
+          transition: 'left 0.2s ease',
+          display: 'block',
+        }}
+      />
+    </button>
+  );
+}
+
 export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps) {
   const sync = useClientSync();
   const [diagOpen, setDiagOpen] = useState(false);
+  const [showSystemSnapshots, setShowSystemSnapshots] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [pendingRestore, setPendingRestore] = useState<ISafeSyncSnapshotMetadata | null>(null);
@@ -172,32 +290,32 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
                 <strong style={{ fontSize: '13px' }}>Local Filesystem Sync</strong>
                 <span style={statusBadgeStyle(sync.localStatus)}>{sync.localStatus}</span>
               </div>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={sync.localEnabled}
-                  onChange={(e) => void sync.setLocalSyncEnabled(e.target.checked)}
-                />
-                Enabled
-              </label>
+              <ToggleSwitch
+                checked={sync.localEnabled}
+                label="Toggle Local Filesystem Sync"
+                onChange={(next) => void sync.setLocalSyncEnabled(next)}
+              />
             </div>
-            <div style={{ fontSize: '12px', color: 'var(--text-secondary, #52525b)', display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-              <span>Folder: {sync.localFolderName || 'Not connected'}</span>
-              <span>Last sync: {sync.lastLocalSyncAt || 'Never'}</span>
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary, #52525b)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <span>Folder:</span>
+                <span style={chipMetaStyle}>{sync.localFolderName || 'Not connected'}</span>
+              </span>
+              <span>Last sync: {formatTimestamp(sync.lastLocalSyncAt)}</span>
             </div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              <button type="button" onClick={() => void sync.changeLocalFolder()}>
-                <FolderEdit size={12} style={{ marginRight: '4px' }} />
+              <button type="button" style={secondaryBtnStyle} onClick={() => void sync.changeLocalFolder()}>
+                <FolderEdit size={13} />
                 {sync.localFolderName ? 'Change Folder' : 'Select Folder'}
               </button>
               {sync.localEnabled && (
-                <button type="button" onClick={() => void sync.syncLocalNow()}>
-                  <RefreshCw size={12} style={{ marginRight: '4px' }} />
+                <button type="button" style={primaryBtnStyle} onClick={() => void sync.syncLocalNow()}>
+                  <RefreshCw size={13} />
                   Sync Now
                 </button>
               )}
               {sync.localEnabled && (
-                <button type="button" onClick={() => void sync.disconnectLocal()}>
+                <button type="button" style={ghostBtnStyle} onClick={() => void sync.disconnectLocal()}>
                   Disconnect
                 </button>
               )}
@@ -220,32 +338,32 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
                 <strong style={{ fontSize: '13px' }}>Google Drive Sync</strong>
                 <span style={statusBadgeStyle(sync.driveStatus)}>{sync.driveStatus}</span>
               </div>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={sync.driveEnabled}
-                  onChange={(e) => void sync.setDriveSyncEnabled(e.target.checked)}
-                />
-                Enabled
-              </label>
+              <ToggleSwitch
+                checked={sync.driveEnabled}
+                label="Toggle Google Drive Sync"
+                onChange={(next) => void sync.setDriveSyncEnabled(next)}
+              />
             </div>
-            <div style={{ fontSize: '12px', color: 'var(--text-secondary, #52525b)', display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-              <span>Account: {sync.driveEmail || 'Not connected'}</span>
-              <span>Last sync: {sync.lastDriveSyncAt || 'Never'}</span>
+            <div style={{ fontSize: '12px', color: 'var(--text-secondary, #52525b)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <span>Account:</span>
+                <span style={chipMetaStyle}>{sync.driveEmail || 'Not connected'}</span>
+              </span>
+              <span>Last sync: {formatTimestamp(sync.lastDriveSyncAt)}</span>
             </div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               {sync.driveEnabled && (
-                <button type="button" onClick={() => void sync.syncDriveNow()}>
-                  <RefreshCw size={12} style={{ marginRight: '4px' }} />
+                <button type="button" style={primaryBtnStyle} onClick={() => void sync.syncDriveNow()}>
+                  <RefreshCw size={13} />
                   Sync Now
                 </button>
               )}
               {sync.driveEnabled ? (
-                <button type="button" onClick={() => sync.disconnectDrive()}>
+                <button type="button" style={ghostBtnStyle} onClick={() => sync.disconnectDrive()}>
                   Disconnect
                 </button>
               ) : (
-                <button type="button" onClick={() => void sync.connectDrive()}>
+                <button type="button" style={primaryBtnStyle} onClick={() => void sync.connectDrive()}>
                   Connect Google Drive
                 </button>
               )}
@@ -303,18 +421,20 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
               type="button"
+              style={primaryBtnStyle}
               disabled={busyAction === 'manual'}
               onClick={() => void handleManualBackup()}
             >
-              <Plus size={13} style={{ marginRight: '4px' }} />
-              Create Manual Backup
+              <Plus size={13} />
+              {busyAction === 'manual' ? 'Creating...' : 'Create Manual Backup'}
             </button>
-            <button type="button" onClick={() => sync.downloadRawDatabase()}>
-              <HardDrive size={13} style={{ marginRight: '4px' }} />
+            <button type="button" style={secondaryBtnStyle} onClick={() => sync.downloadRawDatabase()}>
+              <HardDrive size={13} />
               Download Raw Database (.sqlite)
             </button>
             <button
               type="button"
+              style={ghostBtnStyle}
               aria-label="Refresh backups"
               onClick={() => void sync.loadSnapshots()}
             >
@@ -324,60 +444,89 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
         </div>
 
         {statusMessage && (
-          <div style={{ fontSize: '12px', color: 'var(--primary, #2563eb)' }}>
+          <div style={{ fontSize: '12px', color: 'var(--primary, #2563eb)', fontWeight: 500 }}>
             {statusMessage}
           </div>
         )}
 
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
-          <thead>
-            <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color, #e4e4e7)' }}>
-              <th style={{ padding: '6px 4px' }}>Type</th>
-              <th style={{ padding: '6px 4px' }}>Date / Backup</th>
-              <th style={{ padding: '6px 4px' }}>State</th>
-              <th style={{ padding: '6px 4px' }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sync.snapshots.length === 0 ? (
-              <tr>
-                <td colSpan={4} style={{ padding: '12px 4px', color: 'var(--text-muted, #71717a)' }}>
-                  {sync.snapshotsLoading ? 'Loading backups...' : 'No backups captured yet.'}
-                </td>
-              </tr>
-            ) : (
-              sync.snapshots.map((snap) => (
-                <tr
-                  key={snap.filename}
-                  style={{ borderBottom: '1px solid var(--border-color, #f4f4f5)' }}
-                >
-                  <td style={{ padding: '8px 4px' }}>{formatSnapshotTypeLabel(snap.type)}</td>
-                  <td style={{ padding: '8px 4px' }}>
-                    {snap.dateStr} · {(snap.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB
-                  </td>
-                  <td style={{ padding: '8px 4px' }}>{formatEntityCounts(snap.entityCounts)}</td>
-                  <td style={{ padding: '8px 4px', display: 'flex', gap: '6px' }}>
-                    <button type="button" onClick={() => setPendingRestore(snap)}>
-                      <RotateCcw size={12} style={{ marginRight: '4px' }} />
-                      Restore
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void sync.readSnapshotBuffer(snap.filename).then((buf) => {
-                          if (buf) triggerSqliteDownload(snap.filename, buf);
-                        });
-                      }}
-                    >
-                      <Download size={12} style={{ marginRight: '4px' }} />
-                      Save .sqlite
-                    </button>
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+        {(() => {
+          const primarySnapshots = sync.snapshots.filter(
+            (s) => s.type === 'daily_milestone' || s.type === 'manual',
+          );
+          const systemCount = sync.snapshots.length - primarySnapshots.length;
+          const visibleSnapshots = showSystemSnapshots
+            ? sync.snapshots
+            : primarySnapshots.length > 0
+              ? primarySnapshots
+              : sync.snapshots;
+          return (
+            <>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                <thead>
+                  <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color, #e4e4e7)', color: 'var(--text-secondary, #52525b)' }}>
+                    <th style={{ padding: '8px 4px', fontWeight: 600 }}>Type</th>
+                    <th style={{ padding: '8px 4px', fontWeight: 600 }}>Date / Backup</th>
+                    <th style={{ padding: '8px 4px', fontWeight: 600 }}>State</th>
+                    <th style={{ padding: '8px 4px', fontWeight: 600 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleSnapshots.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} style={{ padding: '14px 4px', color: 'var(--text-muted, #71717a)' }}>
+                        {sync.snapshotsLoading ? 'Loading backups...' : 'No backups captured yet.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleSnapshots.map((snap) => (
+                      <tr
+                        key={snap.filename}
+                        style={{ borderBottom: '1px solid var(--border-color, #f4f4f5)' }}
+                      >
+                        <td style={{ padding: '10px 4px', fontWeight: 500 }}>{formatSnapshotTypeLabel(snap.type)}</td>
+                        <td style={{ padding: '10px 4px' }}>
+                          {snap.dateStr} · {(snap.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB
+                        </td>
+                        <td style={{ padding: '10px 4px', color: 'var(--text-secondary, #52525b)' }}>{formatEntityCounts(snap.entityCounts)}</td>
+                        <td style={{ padding: '10px 4px', display: 'flex', gap: '6px' }}>
+                          <button type="button" style={secondaryBtnStyle} onClick={() => setPendingRestore(snap)}>
+                            <RotateCcw size={12} />
+                            Restore
+                          </button>
+                          <button
+                            type="button"
+                            style={ghostBtnStyle}
+                            onClick={() => {
+                              void sync.readSnapshotBuffer(snap.filename).then((buf) => {
+                                if (buf) triggerSqliteDownload(snap.filename, buf);
+                              });
+                            }}
+                          >
+                            <Download size={12} />
+                            Save .sqlite
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+              {systemCount > 0 && (
+                <div>
+                  <button
+                    type="button"
+                    style={ghostBtnStyle}
+                    onClick={() => setShowSystemSnapshots((p) => !p)}
+                  >
+                    {showSystemSnapshots
+                      ? `Hide System Snapshots (${systemCount})`
+                      : `Show System Snapshots (${systemCount})`}
+                  </button>
+                </div>
+              )}
+            </>
+          );
+        })()}
       </div>
 
       {pendingRestore && (
@@ -399,19 +548,13 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
               backup of your current state will be captured automatically.
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-              <button type="button" onClick={() => setPendingRestore(null)}>
+              <button type="button" style={secondaryBtnStyle} onClick={() => setPendingRestore(null)}>
                 Cancel
               </button>
               <button
                 type="button"
+                style={primaryBtnStyle}
                 onClick={() => void handleConfirmRestore()}
-                style={{
-                  background: 'var(--primary, #2563eb)',
-                  color: 'var(--primary-text, #ffffff)',
-                  border: 'none',
-                  padding: '6px 12px',
-                  borderRadius: '6px',
-                }}
               >
                 Restore Backup
               </button>

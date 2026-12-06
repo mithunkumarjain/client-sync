@@ -7,11 +7,27 @@ export interface IVaultEntry {
   fileSizeBytes: number;
   contentDigest: string;
   entityCounts?: Record<string, number>;
+  transactionCount?: number;
+  categoryCount?: number;
 }
 
 const VAULT_DB_VERSION = 2;
 const VAULT_STORE_NAME = 'safety_vault';
 const VAULT_META_STORE_NAME = 'safety_vault_meta';
+
+function resolveLegacyEntityCounts(entry: IVaultEntry): Record<string, number> | undefined {
+  if (entry.entityCounts && Object.keys(entry.entityCounts).length > 0) {
+    return entry.entityCounts;
+  }
+  const counts: Record<string, number> = {};
+  if (typeof entry.transactionCount === 'number') {
+    counts.transactions = entry.transactionCount;
+  }
+  if (typeof entry.categoryCount === 'number') {
+    counts.categories = entry.categoryCount;
+  }
+  return Object.keys(counts).length > 0 ? counts : undefined;
+}
 
 function toMetadataEntry(entry: IVaultEntry): IVaultEntry {
   return {
@@ -22,15 +38,15 @@ function toMetadataEntry(entry: IVaultEntry): IVaultEntry {
     buffer: new Uint8Array(0),
     fileSizeBytes: entry.fileSizeBytes,
     contentDigest: entry.contentDigest,
-    entityCounts: entry.entityCounts,
+    entityCounts: resolveLegacyEntityCounts(entry),
   };
 }
 
-export function createVaultStore(storagePrefix: string, scopeKey?: string) {
+export function createVaultStore(storagePrefix: string, scopeKey?: string, explicitDbName?: string) {
   const normalizedScope = scopeKey?.trim();
   const scopeSuffix =
     normalizedScope && normalizedScope !== 'default' ? `_${normalizedScope}` : '';
-  const dbName = `${storagePrefix}VaultDB${scopeSuffix}`;
+  const dbName = explicitDbName?.trim() || `${storagePrefix}VaultDB${scopeSuffix}`;
 
   function openVaultDb(): Promise<IDBDatabase | null> {
     return new Promise((resolve) => {
