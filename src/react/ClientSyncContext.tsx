@@ -14,14 +14,20 @@ import {
   createLocalTransport,
   createSyncConstants,
   createSyncDiagnostics,
+  createVaultStore,
   getDynamicPollIntervalMs,
   hydrateDriveSyncOnBoot,
   requestGISSilentToken,
   requestGISToken,
   supportsLocalFileSystemAccess,
+  VAULT_CONFIG,
+  type IDeltaLog,
   type ILocalSyncFolderHandle,
+  type IRecordConflict,
+  type ISafeSyncSnapshotMetadata,
   type ISyncProviderRuntime,
   type ITokenSession,
+  type IVaultEntry,
   type UnifiedSyncStatus,
 } from '../providers/index.js';
 import type {
@@ -29,6 +35,20 @@ import type {
   ISyncStore,
   SyncedTableDefinition,
 } from '../types/index.js';
+
+export interface IClientSyncConflictPayload {
+  provider: 'local' | 'drive';
+  conflicts: IRecordConflict[];
+  autoMergedCount: number;
+  safeRemoteDeltas: IDeltaLog[];
+  localOnlyDeltas: IDeltaLog[];
+}
+
+export interface IManualBackupResult {
+  status: 'created' | 'already_exists';
+  filename: string;
+  matchedSnapshot?: ISafeSyncSnapshotMetadata;
+}
 
 export interface ClientSyncProviderProps {
   appName: string;
@@ -39,18 +59,28 @@ export interface ClientSyncProviderProps {
   store: ISyncStore;
   isTableEnabled?: IsTableEnabledPredicate;
   googleClientId?: string;
-  pollIntervalMs?: number;
+  localPollIntervalMs?: number;
+  drivePollIntervalMs?: number;
+  debouncePushMs?: number;
+  getSnapshotMetrics?: () => { entityCounts?: Record<string, number> };
+  onConflictsDetected?: (payload: IClientSyncConflictPayload) => void;
   children: React.ReactNode;
 }
 
 export interface IClientSyncContextValue {
+  appName: string;
+  storagePrefix: string;
   isOnline: boolean;
+  localEnabled: boolean;
+  driveEnabled: boolean;
   localStatus: UnifiedSyncStatus;
   localFolderName: string | null;
   localPendingCount: number;
+  lastLocalSyncAt: string | null;
   driveStatus: UnifiedSyncStatus;
   driveEmail: string | null;
   drivePendingCount: number;
+  lastDriveSyncAt: string | null;
   totalPendingCount: number;
   overallStatus:
     | 'all-synced'
@@ -61,17 +91,57 @@ export interface IClientSyncContextValue {
     | 'off';
   lastError: string | null;
   supportsLocalFs: boolean;
+  snapshots: ISafeSyncSnapshotMetadata[];
+  snapshotsLoading: boolean;
+  isBackingUp: boolean;
+  localLastSnapshotDate: string | null;
+  driveLastSnapshotDate: string | null;
+  conflictPayload: IClientSyncConflictPayload | null;
+  isResolvingConflicts: boolean;
   connectLocal: () => Promise<void>;
+  changeLocalFolder: () => Promise<void>;
   grantLocalPermission: () => Promise<void>;
   disconnectLocal: () => Promise<void>;
   syncLocalNow: () => Promise<void>;
+  setLocalSyncEnabled: (enabled: boolean) => Promise<void>;
   connectDrive: () => Promise<void>;
   disconnectDrive: () => void;
   syncDriveNow: () => Promise<void>;
+  setDriveSyncEnabled: (enabled: boolean) => Promise<void>;
   syncAllNow: () => Promise<void>;
+  loadSnapshots: () => Promise<ISafeSyncSnapshotMetadata[]>;
+  createManualBackup: () => Promise<IManualBackupResult>;
+  captureDailyMilestoneIfMissing: () => Promise<boolean>;
+  restoreBackup: (filename: string) => Promise<{ restored: boolean; undoFilename: string | null }>;
+  deleteBackup: (filename: string) => Promise<boolean>;
+  readSnapshotBuffer: (filename: string) => Promise<Uint8Array | null>;
+  exportActiveDatabaseBuffer: () => Uint8Array;
+  downloadRawDatabase: () => void;
+  resolveConflicts: (decisions: Record<string, 'LOCAL' | 'REMOTE'>) => Promise<void>;
+  dismissConflicts: () => void;
+  getDiagnosticSummary: () => string;
 }
 
 const ClientSyncContext = createContext<IClientSyncContextValue | null>(null);
+
+const DEFAULT_LOCAL_POLL_MS = 10_000;
+const DEFAULT_DEBOUNCE_PUSH_MS = 800;
+
+function todayDateStr(): string {
+  return new Date().toISOString().split('T')[0];
+}
+
+function toSnapshotMetadata(entry: IVaultEntry): ISafeSyncSnapshotMetadata {
+  return {
+    filename: entry.filename,
+    type: entry.type,
+    dateStr: entry.dateStr,
+    timestampMs: entry.timestampMs,
+    entityCounts: entry.entityCounts,
+    fileSizeBytes: entry.fileSizeBytes,
+    contentDigest: entry.contentDigest,
+  };
+}
 
 export function ClientSyncProvider({
   appName,
@@ -82,41 +152,91 @@ export function ClientSyncProvider({
   store,
   isTableEnabled,
   googleClientId = '',
-  pollIntervalMs,
+  localPollIntervalMs = DEFAULT_LOCAL_POLL_MS,
+  drivePollIntervalMs,
+  debouncePushMs = DEFAULT_DEBOUNCE_PUSH_MS,
+  getSnapshotMetrics,
+  onConflictsDetected,
   children,
 }: ClientSyncProviderProps) {
+  const localEnabledKey = `${storagePrefix}_local_sync_enabled`;
+  const driveEnabledKey = `${storagePrefix}_drive_sync_enabled`;
+  const localLastSyncKey = `${storagePrefix}_local_last_sync_at`;
+  const driveLastSyncKey = `${storagePrefix}_drive_last_sync_at`;
+
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
+  const [localEnabled, setLocalEnabledState] = useState<boolean>(() => {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(localEnabledKey) === 'true';
+  });
+  const [driveEnabled, setDriveEnabledState] = useState<boolean>(() => {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(driveEnabledKey) === 'true';
+  });
   const [localStatus, setLocalStatus] = useState<UnifiedSyncStatus>('OFF');
   const [localFolder, setLocalFolder] = useState<ILocalSyncFolderHandle | null>(null);
+  const [lastLocalSyncAt, setLastLocalSyncAt] = useState<string | null>(() =>
+    typeof localStorage !== 'undefined' ? localStorage.getItem(localLastSyncKey) : null,
+  );
   const [driveStatus, setDriveStatus] = useState<UnifiedSyncStatus>('OFF');
   const [driveSession, setDriveSession] = useState<ITokenSession | null>(null);
+  const [lastDriveSyncAt, setLastDriveSyncAt] = useState<string | null>(() =>
+    typeof localStorage !== 'undefined' ? localStorage.getItem(driveLastSyncKey) : null,
+  );
   const [lastError, setLastError] = useState<string | null>(null);
   const [localPendingCount, setLocalPendingCount] = useState(0);
   const [drivePendingCount, setDrivePendingCount] = useState(0);
 
+  const [snapshots, setSnapshots] = useState<ISafeSyncSnapshotMetadata[]>([]);
+  const [snapshotsLoading, setSnapshotsLoading] = useState(false);
+  const [isBackingUp, setIsBackingUp] = useState(false);
+  const [localLastSnapshotDate, setLocalLastSnapshotDate] = useState<string | null>(null);
+  const [driveLastSnapshotDate, setDriveLastSnapshotDate] = useState<string | null>(null);
+
+  const [conflictPayload, setConflictPayload] = useState<IClientSyncConflictPayload | null>(null);
+  const [isResolvingConflicts, setIsResolvingConflicts] = useState(false);
+
   const renewalAttemptedRef = useRef(false);
   const lastFocusSyncMsRef = useRef(0);
+  const localSyncingRef = useRef(false);
+  const driveSyncingRef = useRef(false);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const driveFoldersRef = useRef<{
     dataFolderId: string;
     deltasFolderId: string;
     archiveFolderId: string;
+    backupsFolderId: string;
   } | null>(null);
+
+  const constants = useMemo(
+    () => createSyncConstants(appName, storagePrefix),
+    [appName, storagePrefix],
+  );
+  const vaultStore = useMemo(
+    () => createVaultStore(storagePrefix, scopeKey),
+    [storagePrefix, scopeKey],
+  );
+  const diagnostics = useMemo(
+    () => createSyncDiagnostics(appName, storagePrefix, scopeKey),
+    [appName, storagePrefix, scopeKey],
+  );
 
   const runtime = useMemo<ISyncProviderRuntime>(
     () => ({
       appName,
       storagePrefix,
       scopeKey,
-      constants: createSyncConstants(appName, storagePrefix),
+      constants,
       engine,
       tables,
       isTableEnabled,
       store,
-      diagnostics: createSyncDiagnostics(appName, storagePrefix, scopeKey),
+      vaultStore,
+      diagnostics,
     }),
-    [appName, storagePrefix, scopeKey, engine, tables, isTableEnabled, store],
+    [appName, storagePrefix, scopeKey, constants, engine, tables, isTableEnabled, store, vaultStore, diagnostics],
   );
 
   const localTransport = useMemo(() => createLocalTransport(runtime), [runtime]);
@@ -128,23 +248,159 @@ export function ClientSyncProvider({
     setDrivePendingCount(engine.getPendingDeltas('drive').length);
   }, [engine]);
 
-  useEffect(() => {
-    refreshCounts();
-    const keys = engine.getStorageKeys();
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    window.addEventListener(keys.pendingDeltasChangedEvent, refreshCounts);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-      window.removeEventListener(keys.pendingDeltasChangedEvent, refreshCounts);
-    };
-  }, [engine, refreshCounts]);
+  const loadSnapshots = useCallback(async (): Promise<ISafeSyncSnapshotMetadata[]> => {
+    setSnapshotsLoading(true);
+    try {
+      const entries = await vaultStore.listSnapshotsMetadata();
+      const sorted = entries
+        .map(toSnapshotMetadata)
+        .sort((a, b) => b.timestampMs - a.timestampMs);
+      setSnapshots(sorted);
+      const latestDate = sorted.find((s) => s.type !== 'pre_sync')?.dateStr ?? sorted[0]?.dateStr ?? null;
+      if (localFolder?.handle) {
+        setLocalLastSnapshotDate(latestDate);
+      }
+      if (driveSession) {
+        setDriveLastSnapshotDate(latestDate);
+      }
+      return sorted;
+    } finally {
+      setSnapshotsLoading(false);
+    }
+  }, [driveSession, localFolder, vaultStore]);
+
+  const createSnapshotEntry = useCallback(
+    async (type: IVaultEntry['type'], filename: string): Promise<IVaultEntry> => {
+      const buffer = engine.exportDatabaseBuffer();
+      const contentDigest = await engine.computeContentDigest();
+      const metrics = getSnapshotMetrics ? getSnapshotMetrics() : {};
+      return {
+        filename,
+        type,
+        dateStr: todayDateStr(),
+        timestampMs: Date.now(),
+        buffer,
+        fileSizeBytes: buffer.byteLength,
+        contentDigest,
+        entityCounts: metrics.entityCounts,
+      };
+    },
+    [engine, getSnapshotMetrics],
+  );
+
+  const capturePreSyncSnapshot = useCallback(async () => {
+    if (!engine.isDbReady()) return;
+    setIsBackingUp(true);
+    try {
+      const entry = await createSnapshotEntry('pre_sync', VAULT_CONFIG.PRE_SYNC_SNAPSHOT_NAME);
+      await vaultStore.saveSnapshot(entry);
+    } finally {
+      setIsBackingUp(false);
+    }
+  }, [createSnapshotEntry, engine, vaultStore]);
+
+  const captureDailyMilestoneIfMissing = useCallback(async (): Promise<boolean> => {
+    if (!engine.isDbReady()) return false;
+    const today = todayDateStr();
+    const existing = await vaultStore.listSnapshotsMetadata();
+    if (existing.some((s) => s.type === 'daily_milestone' && s.dateStr === today)) {
+      return false;
+    }
+    setIsBackingUp(true);
+    try {
+      const filename = `${VAULT_CONFIG.DAILY_SNAPSHOT_PREFIX}${today}.sqlite`;
+      const entry = await createSnapshotEntry('daily_milestone', filename);
+      await vaultStore.saveSnapshot(entry);
+      await loadSnapshots();
+      return true;
+    } finally {
+      setIsBackingUp(false);
+    }
+  }, [createSnapshotEntry, engine, loadSnapshots, vaultStore]);
+
+  const createManualBackup = useCallback(async (): Promise<IManualBackupResult> => {
+    const contentDigest = await engine.computeContentDigest();
+    const existing = await vaultStore.listSnapshotsMetadata();
+    const match = existing.find((s) => s.contentDigest === contentDigest);
+    if (match) {
+      return {
+        status: 'already_exists',
+        filename: match.filename,
+        matchedSnapshot: toSnapshotMetadata(match),
+      };
+    }
+    setIsBackingUp(true);
+    try {
+      const filename = `${VAULT_CONFIG.MANUAL_SNAPSHOT_PREFIX}${Date.now()}.sqlite`;
+      const entry = await createSnapshotEntry('manual', filename);
+      await vaultStore.saveSnapshot(entry);
+      await loadSnapshots();
+      return { status: 'created', filename };
+    } finally {
+      setIsBackingUp(false);
+    }
+  }, [createSnapshotEntry, engine, loadSnapshots, vaultStore]);
+
+  const restoreBackup = useCallback(
+    async (filename: string): Promise<{ restored: boolean; undoFilename: string | null }> => {
+      const targetBuffer = await vaultStore.readSnapshot(filename);
+      if (!targetBuffer) {
+        return { restored: false, undoFilename: null };
+      }
+      setIsBackingUp(true);
+      let undoFilename: string | null = null;
+      try {
+        undoFilename = `${VAULT_CONFIG.PRE_RESTORE_SNAPSHOT_PREFIX}${Date.now()}.sqlite`;
+        const preRestoreEntry = await createSnapshotEntry('pre_restore', undoFilename);
+        await vaultStore.saveSnapshot(preRestoreEntry);
+        await engine.importDatabaseBuffer(targetBuffer, store);
+        store.notify();
+        await loadSnapshots();
+        return { restored: true, undoFilename };
+      } finally {
+        setIsBackingUp(false);
+      }
+    },
+    [createSnapshotEntry, engine, loadSnapshots, store, vaultStore],
+  );
+
+  const deleteBackup = useCallback(
+    async (filename: string): Promise<boolean> => {
+      await vaultStore.deleteSnapshot(filename);
+      await loadSnapshots();
+      return true;
+    },
+    [loadSnapshots, vaultStore],
+  );
+
+  const readSnapshotBuffer = useCallback(
+    (filename: string) => vaultStore.readSnapshot(filename),
+    [vaultStore],
+  );
+
+  const exportActiveDatabaseBuffer = useCallback(
+    () => engine.exportDatabaseBuffer(),
+    [engine],
+  );
+
+  const downloadRawDatabase = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const buffer = engine.exportDatabaseBuffer();
+    const blob = new Blob([buffer as unknown as BlobPart], { type: 'application/x-sqlite3' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = engine.getStorageKeys().databaseFilename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, [engine]);
 
   const syncLocalFolder = useCallback(
     async (folder: ILocalSyncFolderHandle) => {
+      if (localSyncingRef.current) return;
+      localSyncingRef.current = true;
       setLocalStatus('SYNCING');
       try {
         await localTransport.ensureLocalSyncFolderStructure(folder);
@@ -153,12 +409,33 @@ export function ClientSyncProvider({
           await localTransport.writeLocalDeltaLog(folder, delta);
           engine.removePendingDelta('local', delta.id);
         }
+
         const baseline = await localTransport.readLocalBaseline(folder);
         if (!baseline) {
           await localTransport.writeLocalBaseline(folder);
         } else {
+          const resolvedTables = typeof tables === 'function' ? tables() : tables;
+          let localRowCount = 0;
+          for (const t of resolvedTables) {
+            try {
+              const rows = engine.queryRows<{ c: number }>(`SELECT COUNT(*) as c FROM ${t.name}`);
+              localRowCount += Number(rows[0]?.c || 0);
+            } catch {}
+          }
+          if (localRowCount === 0) {
+            await capturePreSyncSnapshot();
+            await localTransport.hydrateFromLocalBaseline(folder);
+          }
           await localTransport.pullAndApplyLocalDeltas(folder, baseline.dataset_id);
         }
+
+        void captureDailyMilestoneIfMissing();
+        const nowIso = new Date().toISOString();
+        setLastLocalSyncAt(nowIso);
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(localLastSyncKey, nowIso);
+        }
+        diagnostics.recordSyncAttempt('MANUAL_SYNC', 'SUCCESS', 'Local synced', 'local');
         setLocalStatus('SYNCED');
         setLastError(null);
       } catch (err) {
@@ -169,11 +446,22 @@ export function ClientSyncProvider({
           setLocalStatus('ERROR');
           setLastError(msg);
         }
+        diagnostics.recordSyncAttempt('MANUAL_SYNC', 'ERROR', msg, 'local');
       } finally {
+        localSyncingRef.current = false;
         refreshCounts();
       }
     },
-    [engine, localTransport, refreshCounts],
+    [
+      captureDailyMilestoneIfMissing,
+      capturePreSyncSnapshot,
+      diagnostics,
+      engine,
+      localLastSyncKey,
+      localTransport,
+      refreshCounts,
+      tables,
+    ],
   );
 
   const syncDriveSession = useCallback(
@@ -182,6 +470,8 @@ export function ClientSyncProvider({
         setDriveStatus('OFFLINE');
         return;
       }
+      if (driveSyncingRef.current) return;
+      driveSyncingRef.current = true;
       setDriveStatus('SYNCING');
       try {
         const folders =
@@ -191,7 +481,32 @@ export function ClientSyncProvider({
 
         const appliedKey = `${storagePrefix}_gdrive_applied_deltas`;
         const appliedSet = divergenceGuard.getAppliedDeltaSet(appliedKey);
+        const remoteDeltas = await gdriveTransport.fetchRemoteDeltas(
+          folders.deltasFolderId,
+          session.accessToken,
+          appliedSet,
+        );
+        const myClientId = engine.getClientId();
+        const unappliedForeign = remoteDeltas.filter((d) => d.client_id !== myClientId);
         const pending = engine.getPendingDeltas('drive');
+
+        if (unappliedForeign.length > 0 && pending.length > 0) {
+          const detection = divergenceGuard.detectDeltaConflicts(pending, unappliedForeign);
+          if (detection.conflicts.length > 0) {
+            const payload: IClientSyncConflictPayload = {
+              provider: 'drive',
+              conflicts: detection.conflicts,
+              autoMergedCount: detection.autoMergeableDeltas.length,
+              safeRemoteDeltas: detection.safeRemoteDeltas,
+              localOnlyDeltas: detection.localOnlyDeltas,
+            };
+            setConflictPayload(payload);
+            onConflictsDetected?.(payload);
+            setDriveStatus('SYNCED');
+            return;
+          }
+        }
+
         for (const delta of pending) {
           const fileId = await gdriveTransport.uploadDeltaLog(
             folders.deltasFolderId,
@@ -202,13 +517,6 @@ export function ClientSyncProvider({
           engine.removePendingDelta('drive', delta.id);
         }
 
-        const remoteDeltas = await gdriveTransport.fetchRemoteDeltas(
-          folders.deltasFolderId,
-          session.accessToken,
-          appliedSet,
-        );
-        const myClientId = engine.getClientId();
-        const unappliedForeign = remoteDeltas.filter((d) => d.client_id !== myClientId);
         if (unappliedForeign.length > 0) {
           divergenceGuard.applyDeltaList(unappliedForeign, 'drive');
           for (const d of unappliedForeign) {
@@ -218,17 +526,121 @@ export function ClientSyncProvider({
           }
         }
         divergenceGuard.saveAppliedDeltaSet(appliedKey, appliedSet);
+
+        void captureDailyMilestoneIfMissing();
+        const nowIso = new Date().toISOString();
+        setLastDriveSyncAt(nowIso);
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(driveLastSyncKey, nowIso);
+        }
+        diagnostics.recordSyncAttempt('MANUAL_SYNC', 'SUCCESS', 'Drive synced', 'drive');
         setDriveStatus('SYNCED');
         setLastError(null);
       } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
         setDriveStatus('ERROR');
-        setLastError(err instanceof Error ? err.message : String(err));
+        setLastError(msg);
+        diagnostics.recordSyncAttempt('MANUAL_SYNC', 'ERROR', msg, 'drive');
       } finally {
+        driveSyncingRef.current = false;
         refreshCounts();
       }
     },
-    [divergenceGuard, engine, gdriveTransport, isOnline, refreshCounts, storagePrefix],
+    [
+      captureDailyMilestoneIfMissing,
+      diagnostics,
+      divergenceGuard,
+      driveLastSyncKey,
+      engine,
+      gdriveTransport,
+      isOnline,
+      onConflictsDetected,
+      refreshCounts,
+      storagePrefix,
+    ],
   );
+
+  const resolveConflicts = useCallback(
+    async (decisions: Record<string, 'LOCAL' | 'REMOTE'>) => {
+      if (!conflictPayload) return;
+      setIsResolvingConflicts(true);
+      try {
+        await capturePreSyncSnapshot();
+        const remoteWins: IDeltaLog[] = [];
+        for (const c of conflictPayload.conflicts) {
+          if (decisions[c.recordId] === 'REMOTE') {
+            remoteWins.push({
+              id: `resolved_${c.recordId}_${Date.now()}`,
+              client_id: 'remote_resolution',
+              timestamp: new Date().toISOString(),
+              action: 'UPSERT',
+              table: c.table,
+              data: { id: c.recordId, ...c.remoteData },
+            });
+          }
+        }
+        divergenceGuard.applyDeltaList(
+          [...conflictPayload.safeRemoteDeltas, ...remoteWins],
+          conflictPayload.provider,
+        );
+        setConflictPayload(null);
+      } finally {
+        setIsResolvingConflicts(false);
+      }
+    },
+    [capturePreSyncSnapshot, conflictPayload, divergenceGuard],
+  );
+
+  const dismissConflicts = useCallback(() => {
+    setConflictPayload(null);
+  }, []);
+
+  useEffect(() => {
+    refreshCounts();
+    void loadSnapshots();
+    const keys = engine.getStorageKeys();
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    const handleDeltaChanged = () => {
+      refreshCounts();
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = setTimeout(() => {
+        if (localFolder && localEnabled && localStatus !== 'NEEDS_PERMISSION') {
+          void syncLocalFolder(localFolder);
+        }
+        if (driveSession && driveEnabled && isOnline) {
+          void syncDriveSession(driveSession);
+        }
+      }, debouncePushMs);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener(keys.pendingDeltasChangedEvent, handleDeltaChanged);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener(keys.pendingDeltasChangedEvent, handleDeltaChanged);
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, [
+    debouncePushMs,
+    driveEnabled,
+    driveSession,
+    engine,
+    isOnline,
+    loadSnapshots,
+    localEnabled,
+    localFolder,
+    localStatus,
+    refreshCounts,
+    syncDriveSession,
+    syncLocalFolder,
+  ]);
 
   useEffect(() => {
     void (async () => {
@@ -253,12 +665,14 @@ export function ClientSyncProvider({
         });
         if (boot.outcome === 'synced') {
           setDriveSession(boot.session);
+          setDriveEnabledState(true);
           await syncDriveSession(boot.session);
         } else if (boot.outcome === 'renewal-needed') {
           requestGISSilentToken(
             boot.clientId,
             (session) => {
               setDriveSession(session);
+              setDriveEnabledState(true);
               void syncDriveSession(session);
             },
             () => setDriveStatus('OFF'),
@@ -269,15 +683,19 @@ export function ClientSyncProvider({
   }, [googleClientId, localTransport, syncDriveSession, syncLocalFolder]);
 
   useEffect(() => {
-    const interval = pollIntervalMs ?? getDynamicPollIntervalMs(storagePrefix);
-    const triggerSync = () => {
-      if (localFolder && localStatus !== 'NEEDS_PERMISSION') {
+    const localId = setInterval(() => {
+      if (localFolder && localEnabled && localStatus !== 'NEEDS_PERMISSION') {
         void syncLocalFolder(localFolder);
       }
-      if (driveSession) {
+    }, localPollIntervalMs);
+
+    const driveInterval = drivePollIntervalMs ?? getDynamicPollIntervalMs(storagePrefix);
+    const driveId = setInterval(() => {
+      if (driveSession && driveEnabled) {
         void syncDriveSession(driveSession);
       }
-    };
+    }, driveInterval);
+
     const handleResume = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
         return;
@@ -285,10 +703,15 @@ export function ClientSyncProvider({
       const now = Date.now();
       if (now - lastFocusSyncMsRef.current > 5000) {
         lastFocusSyncMsRef.current = now;
-        triggerSync();
+        if (localFolder && localEnabled && localStatus !== 'NEEDS_PERMISSION') {
+          void syncLocalFolder(localFolder);
+        }
+        if (driveSession && driveEnabled) {
+          void syncDriveSession(driveSession);
+        }
       }
     };
-    const id = setInterval(triggerSync, interval);
+
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleResume);
     }
@@ -296,7 +719,8 @@ export function ClientSyncProvider({
       window.addEventListener('focus', handleResume);
     }
     return () => {
-      clearInterval(id);
+      clearInterval(localId);
+      clearInterval(driveId);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleResume);
       }
@@ -305,10 +729,13 @@ export function ClientSyncProvider({
       }
     };
   }, [
+    driveEnabled,
+    drivePollIntervalMs,
     driveSession,
+    localEnabled,
     localFolder,
+    localPollIntervalMs,
     localStatus,
-    pollIntervalMs,
     storagePrefix,
     syncDriveSession,
     syncLocalFolder,
@@ -317,8 +744,14 @@ export function ClientSyncProvider({
   const connectLocal = useCallback(async () => {
     const folder = await localTransport.selectLocalSyncFolder();
     setLocalFolder(folder);
+    setLocalEnabledState(true);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(localEnabledKey, 'true');
+    }
     await syncLocalFolder(folder);
-  }, [localTransport, syncLocalFolder]);
+  }, [localEnabledKey, localTransport, syncLocalFolder]);
+
+  const changeLocalFolder = connectLocal;
 
   const grantLocalPermission = useCallback(async () => {
     if (!localFolder) return;
@@ -333,8 +766,31 @@ export function ClientSyncProvider({
   const disconnectLocal = useCallback(async () => {
     await localTransport.clearPersistedLocalSyncFolderHandle();
     setLocalFolder(null);
+    setLocalEnabledState(false);
     setLocalStatus('OFF');
-  }, [localTransport]);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(localEnabledKey, 'false');
+    }
+  }, [localEnabledKey, localTransport]);
+
+  const setLocalSyncEnabled = useCallback(
+    async (enabled: boolean) => {
+      if (enabled) {
+        if (localFolder?.handle) {
+          setLocalEnabledState(true);
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(localEnabledKey, 'true');
+          }
+          await syncLocalFolder(localFolder);
+        } else {
+          await connectLocal();
+        }
+      } else {
+        await disconnectLocal();
+      }
+    },
+    [connectLocal, disconnectLocal, localEnabledKey, localFolder, syncLocalFolder],
+  );
 
   const syncLocalNow = useCallback(async () => {
     if (localFolder) {
@@ -354,11 +810,13 @@ export function ClientSyncProvider({
       (session) => {
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem('gdrive_sync_enabled', 'true');
+          localStorage.setItem(driveEnabledKey, 'true');
           localStorage.setItem('gdrive_token', session.accessToken);
           localStorage.setItem('gdrive_token_expires_at', String(session.expiresAtMs));
           localStorage.setItem('gdrive_email', session.userEmail);
         }
         setDriveSession(session);
+        setDriveEnabledState(true);
         void syncDriveSession(session);
       },
       (err) => {
@@ -366,18 +824,31 @@ export function ClientSyncProvider({
         setLastError(err);
       },
     );
-  }, [googleClientId, syncDriveSession]);
+  }, [driveEnabledKey, googleClientId, syncDriveSession]);
 
   const disconnectDrive = useCallback(() => {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem('gdrive_sync_enabled', 'false');
+      localStorage.setItem(driveEnabledKey, 'false');
       localStorage.removeItem('gdrive_token');
       localStorage.removeItem('gdrive_token_expires_at');
     }
     driveFoldersRef.current = null;
     setDriveSession(null);
+    setDriveEnabledState(false);
     setDriveStatus('OFF');
-  }, []);
+  }, [driveEnabledKey]);
+
+  const setDriveSyncEnabled = useCallback(
+    async (enabled: boolean) => {
+      if (enabled) {
+        await connectDrive();
+      } else {
+        disconnectDrive();
+      }
+    },
+    [connectDrive, disconnectDrive],
+  );
 
   const syncDriveNow = useCallback(async () => {
     if (driveSession) {
@@ -387,10 +858,21 @@ export function ClientSyncProvider({
 
   const syncAllNow = useCallback(async () => {
     await Promise.all([
-      localFolder ? syncLocalFolder(localFolder) : Promise.resolve(),
-      driveSession ? syncDriveSession(driveSession) : Promise.resolve(),
+      localFolder && localEnabled ? syncLocalFolder(localFolder) : Promise.resolve(),
+      driveSession && driveEnabled ? syncDriveSession(driveSession) : Promise.resolve(),
     ]);
-  }, [driveSession, localFolder, syncDriveSession, syncLocalFolder]);
+  }, [driveEnabled, driveSession, localEnabled, localFolder, syncDriveSession, syncLocalFolder]);
+
+  const getDiagnosticSummary = useCallback(() => {
+    return diagnostics.generateDiagnosticSummary({
+      gisSdkLoaded:
+        typeof window !== 'undefined' &&
+        Boolean((window as unknown as { google?: { accounts?: unknown } }).google?.accounts),
+      clientIdPresent: Boolean(googleClientId),
+      tokenStatus: driveSession ? 'valid' : 'absent',
+      syncState: driveStatus,
+    });
+  }, [diagnostics, driveSession, driveStatus, googleClientId]);
 
   const overallStatus = useMemo<IClientSyncContextValue['overallStatus']>(() => {
     if (!isOnline && driveStatus !== 'OFF') return 'offline';
@@ -405,41 +887,95 @@ export function ClientSyncProvider({
 
   const value = useMemo<IClientSyncContextValue>(
     () => ({
+      appName,
+      storagePrefix,
       isOnline,
+      localEnabled,
+      driveEnabled,
       localStatus,
       localFolderName: localFolder?.folderName ?? null,
       localPendingCount,
+      lastLocalSyncAt,
       driveStatus,
       driveEmail: driveSession?.userEmail ?? null,
       drivePendingCount,
+      lastDriveSyncAt,
       totalPendingCount: localPendingCount + drivePendingCount,
       overallStatus,
       lastError,
       supportsLocalFs: supportsLocalFileSystemAccess(),
+      snapshots,
+      snapshotsLoading,
+      isBackingUp,
+      localLastSnapshotDate,
+      driveLastSnapshotDate,
+      conflictPayload,
+      isResolvingConflicts,
       connectLocal,
+      changeLocalFolder,
       grantLocalPermission,
       disconnectLocal,
       syncLocalNow,
+      setLocalSyncEnabled,
       connectDrive,
       disconnectDrive,
       syncDriveNow,
+      setDriveSyncEnabled,
       syncAllNow,
+      loadSnapshots,
+      createManualBackup,
+      captureDailyMilestoneIfMissing,
+      restoreBackup,
+      deleteBackup,
+      readSnapshotBuffer,
+      exportActiveDatabaseBuffer,
+      downloadRawDatabase,
+      resolveConflicts,
+      dismissConflicts,
+      getDiagnosticSummary,
     }),
     [
+      appName,
+      captureDailyMilestoneIfMissing,
+      changeLocalFolder,
+      conflictPayload,
       connectDrive,
       connectLocal,
+      createManualBackup,
+      deleteBackup,
       disconnectDrive,
       disconnectLocal,
+      dismissConflicts,
+      downloadRawDatabase,
+      driveEnabled,
+      driveLastSnapshotDate,
       drivePendingCount,
       driveSession,
       driveStatus,
+      exportActiveDatabaseBuffer,
+      getDiagnosticSummary,
       grantLocalPermission,
+      isBackingUp,
       isOnline,
+      isResolvingConflicts,
+      lastDriveSyncAt,
       lastError,
+      lastLocalSyncAt,
+      loadSnapshots,
+      localEnabled,
       localFolder,
+      localLastSnapshotDate,
       localPendingCount,
       localStatus,
       overallStatus,
+      readSnapshotBuffer,
+      resolveConflicts,
+      restoreBackup,
+      setDriveSyncEnabled,
+      setLocalSyncEnabled,
+      snapshots,
+      snapshotsLoading,
+      storagePrefix,
       syncAllNow,
       syncDriveNow,
       syncLocalNow,

@@ -1,6 +1,6 @@
 {
   "name": "@mithunkumarjain/client-sync",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Reusable client-first OPFS SQLite, schema migration, per-table sync policy, multi-profile delta queue, and drop-in sync providers/UI.",
   "type": "module",
   "main": "./dist/index.js",

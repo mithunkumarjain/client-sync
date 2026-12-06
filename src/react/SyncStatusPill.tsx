@@ -2,23 +2,111 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Cloud,
   Folder,
+  HardDrive,
   RefreshCw,
   WifiOff,
 } from 'lucide-react';
+import type { UnifiedSyncStatus } from '../providers/index.js';
 import { useClientSync } from './ClientSyncContext.js';
 
 export interface SyncStatusPillProps {
   className?: string;
+  onOpenSettings?: () => void;
 }
 
-export function SyncStatusPill({ className }: SyncStatusPillProps) {
+function formatSyncBadge(status: UnifiedSyncStatus): {
+  text: string;
+  color: string;
+  bg: string;
+} {
+  switch (status) {
+    case 'SYNCED':
+      return {
+        text: '✓ Synced',
+        color: 'var(--success, #15803d)',
+        bg: 'var(--success-bg, rgba(21, 128, 61, 0.12))',
+      };
+    case 'SYNCING':
+    case 'CONNECTING':
+      return {
+        text: 'Syncing...',
+        color: 'var(--primary, #2563eb)',
+        bg: 'var(--primary-soft, rgba(37, 99, 235, 0.12))',
+      };
+    case 'NEEDS_PERMISSION':
+      return {
+        text: 'Grant Permission',
+        color: 'var(--warning, #d97706)',
+        bg: 'var(--warning-bg, rgba(217, 119, 6, 0.14))',
+      };
+    case 'ERROR':
+      return {
+        text: 'Error',
+        color: 'var(--danger, #dc2626)',
+        bg: 'var(--danger-bg, rgba(220, 38, 38, 0.12))',
+      };
+    case 'OFFLINE':
+      return {
+        text: 'Offline',
+        color: 'var(--text-muted, #71717a)',
+        bg: 'var(--bg-subtle, #f4f4f5)',
+      };
+    default:
+      return {
+        text: 'Off',
+        color: 'var(--text-muted, #71717a)',
+        bg: 'var(--bg-subtle, #f4f4f5)',
+      };
+  }
+}
+
+function formatBackupBadge(dateStr: string | null, enabled: boolean): {
+  text: string;
+  color: string;
+  bg: string;
+} {
+  if (!enabled) {
+    return {
+      text: 'Off',
+      color: 'var(--text-muted, #71717a)',
+      bg: 'var(--bg-subtle, #f4f4f5)',
+    };
+  }
+  const today = new Date().toISOString().split('T')[0];
+  if (dateStr === today) {
+    return {
+      text: '✓ Today',
+      color: 'var(--success, #15803d)',
+      bg: 'var(--success-bg, rgba(21, 128, 61, 0.12))',
+    };
+  }
+  if (dateStr) {
+    return {
+      text: dateStr,
+      color: 'var(--text-secondary, #52525b)',
+      bg: 'var(--bg-subtle, #f4f4f5)',
+    };
+  }
+  return {
+    text: 'Pending',
+    color: 'var(--warning, #d97706)',
+    bg: 'var(--warning-bg, rgba(217, 119, 6, 0.14))',
+  };
+}
+
+export function SyncStatusPill({
+  className,
+  onOpenSettings,
+}: SyncStatusPillProps) {
   const sync = useClientSync();
   const [open, setOpen] = useState(false);
 
-  const label =
-    sync.overallStatus === 'all-synced'
+  const label = sync.isBackingUp
+    ? 'Backing Up...'
+    : sync.overallStatus === 'all-synced'
       ? 'All Synced'
       : sync.overallStatus === 'partial-synced'
         ? sync.localStatus !== 'OFF'
@@ -41,6 +129,17 @@ export function SyncStatusPill({ className }: SyncStatusPillProps) {
           ? CheckCircle2
           : Cloud;
 
+  const localSyncBadge = formatSyncBadge(sync.localStatus);
+  const driveSyncBadge = formatSyncBadge(sync.driveStatus);
+  const localBackupBadge = formatBackupBadge(
+    sync.localLastSnapshotDate,
+    sync.localStatus !== 'OFF',
+  );
+  const driveBackupBadge = formatBackupBadge(
+    sync.driveLastSnapshotDate,
+    sync.driveStatus !== 'OFF',
+  );
+
   return (
     <div
       className={className}
@@ -48,6 +147,7 @@ export function SyncStatusPill({ className }: SyncStatusPillProps) {
     >
       <button
         type="button"
+        aria-label="Sync Destinations Status"
         onClick={() => setOpen((prev) => !prev)}
         style={{
           display: 'inline-flex',
@@ -78,6 +178,7 @@ export function SyncStatusPill({ className }: SyncStatusPillProps) {
             {sync.totalPendingCount}
           </span>
         )}
+        <ChevronDown size={13} />
       </button>
 
       {open && (
@@ -86,9 +187,9 @@ export function SyncStatusPill({ className }: SyncStatusPillProps) {
             position: 'absolute',
             right: 0,
             top: 'calc(100% + 8px)',
-            width: '280px',
-            padding: '12px',
-            borderRadius: '10px',
+            width: '300px',
+            padding: '14px',
+            borderRadius: '12px',
             border: '1px solid var(--border-color, #d4d4d8)',
             background: 'var(--bg-card, #ffffff)',
             color: 'var(--text-primary, #18181b)',
@@ -96,7 +197,7 @@ export function SyncStatusPill({ className }: SyncStatusPillProps) {
             zIndex: 50,
             display: 'flex',
             flexDirection: 'column',
-            gap: '10px',
+            gap: '12px',
           }}
         >
           <div
@@ -104,20 +205,84 @@ export function SyncStatusPill({ className }: SyncStatusPillProps) {
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
+              borderBottom: '1px solid var(--border-color, #e4e4e7)',
+              paddingBottom: '8px',
             }}
           >
-            <span style={{ fontSize: '13px', fontWeight: 600 }}>Sync Destinations</span>
+            <strong style={{ fontSize: '13px' }}>Sync &amp; Storage</strong>
+            {sync.totalPendingCount > 0 && (
+              <span style={{ fontSize: '11px', color: 'var(--text-muted, #71717a)' }}>
+                {sync.totalPendingCount} pending
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div
+              style={{
+                fontSize: '11px',
+                fontWeight: 600,
+                letterSpacing: '0.04em',
+                color: 'var(--text-muted, #71717a)',
+              }}
+            >
+              SYNC DESTINATIONS
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Folder size={13} />
+                Local Folder
+              </span>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                  color: localSyncBadge.color,
+                  background: localSyncBadge.bg,
+                }}
+              >
+                {localSyncBadge.text}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Cloud size={13} />
+                Google Drive
+              </span>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                  color: driveSyncBadge.color,
+                  background: driveSyncBadge.bg,
+                }}
+              >
+                {driveSyncBadge.text}
+              </span>
+            </div>
+
             <button
               type="button"
               onClick={() => void sync.syncAllNow()}
               style={{
+                width: '100%',
                 display: 'inline-flex',
+                justifyContent: 'center',
                 alignItems: 'center',
-                gap: '4px',
+                gap: '6px',
+                padding: '6px 10px',
+                borderRadius: '8px',
+                border: '1px solid var(--border-color, #d4d4d8)',
+                background: 'var(--bg-subtle, #f4f4f5)',
+                color: 'var(--text-primary, #18181b)',
                 fontSize: '12px',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--primary, #2563eb)',
+                fontWeight: 600,
                 cursor: 'pointer',
               }}
             >
@@ -126,55 +291,102 @@ export function SyncStatusPill({ className }: SyncStatusPillProps) {
             </button>
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              fontSize: '12px',
-            }}
-          >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <Folder size={13} />
-              {sync.localFolderName || 'Local Folder'}
-            </span>
-            {sync.localStatus === 'OFF' ? (
-              <button type="button" onClick={() => void sync.connectLocal()}>
-                Connect
-              </button>
-            ) : sync.localStatus === 'NEEDS_PERMISSION' ? (
-              <button type="button" onClick={() => void sync.grantLocalPermission()}>
-                Grant
-              </button>
-            ) : (
-              <button type="button" onClick={() => void sync.disconnectLocal()}>
-                Disconnect
-              </button>
-            )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div
+              style={{
+                fontSize: '11px',
+                fontWeight: 600,
+                letterSpacing: '0.04em',
+                color: 'var(--text-muted, #71717a)',
+              }}
+            >
+              BACKUP DESTINATIONS
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <HardDrive size={13} />
+                Local Folder
+              </span>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                  color: localBackupBadge.color,
+                  background: localBackupBadge.bg,
+                }}
+              >
+                {localBackupBadge.text}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Cloud size={13} />
+                Google Drive
+              </span>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  padding: '2px 8px',
+                  borderRadius: '9999px',
+                  color: driveBackupBadge.color,
+                  background: driveBackupBadge.bg,
+                }}
+              >
+                {driveBackupBadge.text}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              disabled={sync.isBackingUp}
+              onClick={() => void sync.createManualBackup()}
+              style={{
+                width: '100%',
+                display: 'inline-flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '6px 10px',
+                borderRadius: '8px',
+                border: 'none',
+                background: 'var(--primary, #2563eb)',
+                color: 'var(--primary-text, #ffffff)',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              {sync.isBackingUp ? 'Backing Up...' : 'Backup Now'}
+            </button>
           </div>
 
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              fontSize: '12px',
-            }}
-          >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <Cloud size={13} />
-              {sync.driveEmail || 'Google Drive'}
-            </span>
-            {sync.driveStatus === 'OFF' ? (
-              <button type="button" onClick={() => void sync.connectDrive()}>
-                Connect
-              </button>
-            ) : (
-              <button type="button" onClick={() => sync.disconnectDrive()}>
-                Disconnect
-              </button>
-            )}
-          </div>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenSettings();
+              }}
+              style={{
+                border: 'none',
+                borderTop: '1px solid var(--border-color, #e4e4e7)',
+                paddingTop: '10px',
+                background: 'transparent',
+                color: 'var(--primary, #2563eb)',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+            >
+              Storage &amp; Sync Settings →
+            </button>
+          )}
         </div>
       )}
     </div>
