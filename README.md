@@ -51,3 +51,29 @@ const engine = createClientSyncEngine({
 
 await engine.initSqliteDb();
 ```
+
+## Drop-In React Usage (`@mithunkumarjain/client-sync/react`)
+
+```tsx
+import { ClientSyncProvider, SyncStatusPill } from '@mithunkumarjain/client-sync/react';
+
+export function AppShell({ children }: { children: React.ReactNode }) {
+  return (
+    <ClientSyncProvider
+      appName="MyApp"
+      storagePrefix="myapp"
+      scopeKey="profile_1"
+      engine={engine}
+      tables={tables}
+      store={store}
+      isTableEnabled={(tableName) => tableName !== 'disabled_optional_table'}
+      googleClientId={import.meta.env.VITE_GOOGLE_CLIENT_ID}
+    >
+      <header>
+        <SyncStatusPill />
+      </header>
+      {children}
+    </ClientSyncProvider>
+  );
+}
+```
