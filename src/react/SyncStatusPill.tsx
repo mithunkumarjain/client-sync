@@ -71,8 +71,8 @@ export function SyncStatusPill({ className }: SyncStatusPillProps) {
               fontSize: '11px',
               padding: '1px 6px',
               borderRadius: '9999px',
-              background: 'var(--accent, #2563eb)',
-              color: '#ffffff',
+              background: 'var(--primary, #2563eb)',
+              color: 'var(--primary-text, #ffffff)',
             }}
           >
             {sync.totalPendingCount}
@@ -92,7 +92,7 @@ export function SyncStatusPill({ className }: SyncStatusPillProps) {
             border: '1px solid var(--border-color, #d4d4d8)',
             background: 'var(--bg-card, #ffffff)',
             color: 'var(--text-primary, #18181b)',
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.12)',
+            boxShadow: 'var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.12))',
             zIndex: 50,
             display: 'flex',
             flexDirection: 'column',
@@ -117,7 +117,7 @@ export function SyncStatusPill({ className }: SyncStatusPillProps) {
                 fontSize: '12px',
                 background: 'transparent',
                 border: 'none',
-                color: 'var(--accent, #2563eb)',
+                color: 'var(--primary, #2563eb)',
                 cursor: 'pointer',
               }}
             >
