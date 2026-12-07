@@ -151,4 +151,30 @@ describe('@mithunkumarjain/client-sync/react v0.3.0', () => {
     );
     expect(screen.queryByTestId('sync-permission-banner')).toBeNull();
   });
+
+  it('surfaces inline error in SyncAndBackupsPanel and SyncStatusPill when googleClientId is missing', () => {
+    const { store, tables, engine } = createSetup();
+    render(
+      <ClientSyncProvider
+        appName="PortBlend"
+        storagePrefix="portblend"
+        engine={engine}
+        tables={tables}
+        store={store}
+        googleClientId=""
+      >
+        <SyncStatusPill />
+        <SyncAndBackupsPanel />
+      </ClientSyncProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Google Drive' }));
+
+    const panelError = screen.getByTestId('sync-last-error');
+    expect(panelError.textContent).toContain('Google Client ID is not configured');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sync Destinations Status' }));
+    const pillError = screen.getByTestId('sync-pill-error');
+    expect(pillError.textContent).toContain('Google Client ID is not configured');
+  });
 });

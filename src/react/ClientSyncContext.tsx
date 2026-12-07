@@ -1104,10 +1104,12 @@ export function ClientSyncProvider({
   }, [localFolder, syncLocalFolder]);
 
   const connectDrive = useCallback(async () => {
-    if (!googleClientId) {
-      setLastError('Google Client ID is not configured');
+    if (!googleClientId.trim()) {
+      setDriveStatus('ERROR');
+      setLastError('Google Client ID is not configured (set VITE_GOOGLE_CLIENT_ID).');
       return;
     }
+    setLastError(null);
     setDriveStatus('CONNECTING');
     requestGISToken(
       googleClientId,
@@ -1142,6 +1144,7 @@ export function ClientSyncProvider({
     setDriveSession(null);
     setDriveEnabledState(false);
     setDriveStatus('OFF');
+    setLastError(null);
   }, [driveEnabledKey]);
 
   const setDriveSyncEnabled = useCallback(

@@ -61,7 +61,8 @@ export function createSyncedTableAdapter<T extends { id: string }>(
     name,
     syncPolicy = 'always',
     columns: rawColumns,
-    mapRowToEntity = (row) => row as unknown as T,
+    parseColumns = false,
+    mapRowToEntity: explicitMapRowToEntity,
     getStoreMap,
     afterImport,
     beforeRemoteDelete,
@@ -73,6 +74,26 @@ export function createSyncedTableAdapter<T extends { id: string }>(
 
   const cols = normalizeColumns(rawColumns);
   const columnNames = cols.map((c) => c.name);
+  const mapRowToEntity =
+    explicitMapRowToEntity ??
+    ((row: Record<string, unknown>): T => {
+      if (!parseColumns) return row as unknown as T;
+      const mapped: Record<string, unknown> = { ...row };
+      for (const col of cols) {
+        const val = mapped[col.name];
+        if (col.isJson && typeof val === 'string') {
+          try {
+            mapped[col.name] = JSON.parse(val);
+          } catch {
+            mapped[col.name] = col.defaultValue ?? val;
+          }
+        }
+        if (col.isBoolean && val !== undefined && val !== null && typeof val !== 'boolean') {
+          mapped[col.name] = val === 1 || val === '1' || val === 'true';
+        }
+      }
+      return mapped as unknown as T;
+    });
 
   return {
     name,

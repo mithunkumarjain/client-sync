@@ -95,6 +95,7 @@ export interface SyncedTableAdapterOptions<T extends { id: string }> {
   name: string;
   syncPolicy?: SyncPolicy;
   columns: (string | SyncedTableColumnDefinition)[];
+  parseColumns?: boolean;
   mapRowToEntity?: (row: Record<string, unknown>) => T;
   getStoreMap?: (store: ISyncStore) => Map<string, any> | undefined;
   afterImport?: (

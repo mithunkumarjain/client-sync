@@ -217,6 +217,25 @@ export function SyncStatusPill({
             )}
           </div>
 
+          {sync.lastError && (
+            <div
+              role="alert"
+              data-testid="sync-pill-error"
+              style={{
+                padding: '8px 10px',
+                borderRadius: '8px',
+                border: '1px solid var(--danger-border, rgba(220, 38, 38, 0.35))',
+                background: 'var(--danger-bg, rgba(220, 38, 38, 0.12))',
+                color: 'var(--danger, #dc2626)',
+                fontSize: '11.5px',
+                lineHeight: 1.35,
+                wordBreak: 'break-word',
+              }}
+            >
+              {sync.lastError}
+            </div>
+          )}
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <div
               style={{

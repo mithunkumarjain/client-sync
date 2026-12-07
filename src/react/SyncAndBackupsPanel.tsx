@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   Cloud,
@@ -406,6 +407,28 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
             </div>
           </div>
         </div>
+
+        {sync.lastError && (
+          <div
+            role="alert"
+            data-testid="sync-last-error"
+            style={{
+              padding: '8px 12px',
+              borderRadius: '8px',
+              border: '1px solid var(--danger-border, rgba(220, 38, 38, 0.35))',
+              background: 'var(--danger-bg, rgba(220, 38, 38, 0.12))',
+              color: 'var(--danger, #dc2626)',
+              fontSize: '12px',
+              fontWeight: 500,
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '8px',
+            }}
+          >
+            <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: '2px' }} />
+            <span>{sync.lastError}</span>
+          </div>
+        )}
 
         <div>
           <button
