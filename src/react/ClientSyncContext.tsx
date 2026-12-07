@@ -72,6 +72,11 @@ export interface ClientSyncProviderProps {
     dataFolderId?: string;
   }) => Promise<void> | void;
   autoCompact?: boolean;
+  compactionConfig?: {
+    maxDeltaFileCount?: number;
+    maxDaysInterval?: number;
+    archiveGracePeriodMs?: number;
+  };
   children: React.ReactNode;
 }
 
@@ -322,6 +327,7 @@ export function ClientSyncProvider({
   onConflictsDetected,
   onAfterSync,
   autoCompact = true,
+  compactionConfig,
   children,
 }: ClientSyncProviderProps) {
   const localEnabledKey = `${storagePrefix}_local_sync_enabled`;
@@ -415,8 +421,9 @@ export function ClientSyncProvider({
       store,
       vaultStore,
       diagnostics,
+      compactionConfig,
     }),
-    [appName, storagePrefix, scopeKey, constants, engine, store, vaultStore, diagnostics],
+    [appName, storagePrefix, scopeKey, constants, engine, store, vaultStore, diagnostics, compactionConfig],
   );
 
   const localTransport = useMemo(() => createLocalTransport(runtime), [runtime]);
@@ -630,22 +637,52 @@ export function ClientSyncProvider({
 
         const baseline = await localTransport.readLocalBaseline(folder);
         if (!baseline) {
-          await localTransport.writeLocalBaseline(folder);
+          const created = await localTransport.writeLocalBaseline(folder);
+          if (created?.dataset_id && typeof localStorage !== 'undefined') {
+            localStorage.setItem(`${storagePrefix}_hydrated_baseline_${created.dataset_id}`, '1');
+          }
         } else {
           const resolvedTables =
             typeof tablesRef.current === 'function'
               ? tablesRef.current()
               : tablesRef.current;
-          let localRowCount = 0;
+          let domainRowCount = 0;
           for (const t of resolvedTables) {
+            if (t.name === 'settings') continue;
             try {
               const rows = engine.queryRows<{ c: number }>(`SELECT COUNT(*) as c FROM ${t.name}`);
-              localRowCount += Number(rows[0]?.c || 0);
+              domainRowCount += Number(rows[0]?.c || 0);
             } catch {}
           }
-          if (localRowCount === 0) {
+          const hydratedKey = baseline.dataset_id
+            ? `${storagePrefix}_hydrated_baseline_${baseline.dataset_id}`
+            : null;
+          const alreadyHydrated =
+            hydratedKey && typeof localStorage !== 'undefined'
+              ? localStorage.getItem(hydratedKey) === '1'
+              : false;
+          if (domainRowCount === 0 && !alreadyHydrated) {
+            const settingsTable = resolvedTables.find((t) => t.name === 'settings');
+            let preservedSettings: any[] = [];
+            if (settingsTable) {
+              try {
+                preservedSettings = settingsTable.exportRows(engine.queryRows);
+              } catch {}
+            }
             await capturePreSyncSnapshot();
             await localTransport.hydrateFromLocalBaseline(folder);
+            if (settingsTable && preservedSettings.length > 0) {
+              try {
+                const hydratedSettings = settingsTable.exportRows(engine.queryRows);
+                if (hydratedSettings.length === 0) {
+                  settingsTable.importRows(preservedSettings, engine.executeSql, store);
+                  store.notify();
+                }
+              } catch {}
+            }
+            if (hydratedKey && typeof localStorage !== 'undefined') {
+              localStorage.setItem(hydratedKey, '1');
+            }
           }
           await localTransport.pullAndApplyLocalDeltas(folder, baseline.dataset_id);
           if (autoCompact) {

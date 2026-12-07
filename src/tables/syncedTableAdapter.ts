@@ -112,10 +112,14 @@ export function createSyncedTableAdapter<T extends { id: string }>(
       );
       if (tombstoned.length > 0) {
         const deletedAt = tombstoned[0]?.deleted_at;
-        const createdAt = data?.created_at;
-        if (!createdAt || !deletedAt || String(createdAt) <= String(deletedAt)) {
+        const recordTimestamp = data?.updated_at || data?.created_at;
+        if (!recordTimestamp || !deletedAt || String(recordTimestamp) <= String(deletedAt)) {
           return;
         }
+        executeSql(
+          'DELETE FROM deleted_records WHERE entity_type = ? AND entity_id = ?',
+          [name, data.id],
+        );
       }
 
       const existing = queryRowsFn(`SELECT * FROM ${name} WHERE id = ?`, [data.id])[0];

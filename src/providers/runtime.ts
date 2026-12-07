@@ -39,6 +39,11 @@ export interface ISyncProviderRuntime {
   vaultStore?: ReturnType<typeof createVaultStore>;
   diagnostics?: ReturnType<typeof createSyncDiagnostics>;
   isDeltaResolved?: (delta: { id: string; table: string; data: { id: string } }) => boolean;
+  compactionConfig?: {
+    maxDeltaFileCount?: number;
+    maxDaysInterval?: number;
+    archiveGracePeriodMs?: number;
+  };
 }
 
 export function resolveRuntimeTables(

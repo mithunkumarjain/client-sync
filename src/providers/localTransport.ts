@@ -409,12 +409,16 @@ export function createLocalTransport(runtime: ISyncProviderRuntime) {
     baseline: IBaselineDescriptor | null,
     activeDeltaCount: number,
   ): boolean {
-    if (activeDeltaCount >= COMPACTION_CONFIG.MAX_DELTA_FILE_COUNT) return true;
+    const maxCount =
+      runtime.compactionConfig?.maxDeltaFileCount ?? COMPACTION_CONFIG.MAX_DELTA_FILE_COUNT;
+    const maxDays =
+      runtime.compactionConfig?.maxDaysInterval ?? COMPACTION_CONFIG.MAX_DAYS_INTERVAL;
+    if (activeDeltaCount >= maxCount) return true;
     if (!baseline?.last_compacted_at) return false;
     const elapsedDays =
       (Date.now() - new Date(baseline.last_compacted_at).getTime()) /
       (24 * 60 * 60 * 1000);
-    return activeDeltaCount > 0 && elapsedDays >= COMPACTION_CONFIG.MAX_DAYS_INTERVAL;
+    return activeDeltaCount > 0 && elapsedDays >= maxDays;
   }
 
   async function compactLocalDeltas(
@@ -444,13 +448,14 @@ export function createLocalTransport(runtime: ISyncProviderRuntime) {
       create: true,
     });
 
+    const graceMs = runtime.compactionConfig?.archiveGracePeriodMs ?? 60_000;
     let archivedCount = 0;
     for await (const entry of (
       deltasDir as unknown as { values(): AsyncIterable<FileSystemHandle> }
     ).values()) {
       if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue;
       const ts = parseDeltaTimestampFromFilename(entry.name);
-      if (ts !== null && ts > 0 && Date.now() - ts < 5000) continue;
+      if (ts !== null && ts > 0 && Date.now() - ts < graceMs) continue;
       const srcFile = await (entry as FileSystemFileHandle).getFile();
       const destHandle = await archiveDir.getFileHandle(entry.name, { create: true });
       const writable = await destHandle.createWritable();

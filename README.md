@@ -77,3 +77,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 }
 ```
+
+## Vite Configuration (`@sqlite.org/sqlite-wasm`)
+
+In Vite 5–8 projects, exclude `@sqlite.org/sqlite-wasm` from `optimizeDeps` so Vite serves `sqlite3.wasm` directly from the package directory instead of pre-bundling into `.vite/deps/`:
+
+```ts
+export default defineConfig({
+  optimizeDeps: {
+    exclude: ['@sqlite.org/sqlite-wasm'],
+  },
+});
+```
