@@ -30,6 +30,7 @@ export function SyncPermissionBanner({
       className={className ? `sync-permission-banner ${className}` : 'sync-permission-banner'}
       data-testid="sync-permission-banner"
       role="alert"
+      onClick={handleGrant}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -45,6 +46,7 @@ export function SyncPermissionBanner({
         position: 'sticky',
         top: 0,
         zIndex: 100,
+        cursor: 'pointer',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -52,17 +54,20 @@ export function SyncPermissionBanner({
           ⚠️
         </span>
         <span>
-          <strong>Local Sync Paused:</strong> Folder write permission required to sync{' '}
+          <strong>Local Sync Paused:</strong>{' '}
           {sync.localPendingCount > 0
-            ? `${sync.localPendingCount} pending change(s)`
-            : 'edits to your local folder'}
-          .
+            ? `${sync.localPendingCount} change(s) are saved safely in this browser.`
+            : 'Changes are saved safely in this browser.'}{' '}
+          Click to resume folder sync (choose &ldquo;Allow on every visit&rdquo; if prompted).
         </span>
       </div>
       <button
         type="button"
         data-testid="sync-permission-grant-button"
-        onClick={handleGrant}
+        onClick={(e) => {
+          e.stopPropagation();
+          handleGrant();
+        }}
         style={{
           background: 'var(--primary, #0284c7)',
           color: 'var(--primary-text, #ffffff)',
