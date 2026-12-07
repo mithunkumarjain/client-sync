@@ -10,6 +10,7 @@ import {
   ClientSyncProvider,
   ConflictResolutionModal,
   SyncAndBackupsPanel,
+  SyncPermissionBanner,
   SyncStatusPill,
 } from '../react/index.js';
 
@@ -133,5 +134,21 @@ describe('@mithunkumarjain/client-sync/react v0.3.0', () => {
     fireEvent.click(screen.getByRole('button', { name: /Keep This Device/i }));
     fireEvent.click(screen.getByRole('button', { name: /Apply Resolutions/i }));
     expect(onResolve).toHaveBeenCalledWith({ p1: 'LOCAL' });
+  });
+
+  it('SyncPermissionBanner stays hidden when local sync is not NEEDS_PERMISSION', () => {
+    const { store, tables, engine } = createSetup();
+    render(
+      <ClientSyncProvider
+        appName="PortBlend"
+        storagePrefix="portblend"
+        engine={engine}
+        tables={tables}
+        store={store}
+      >
+        <SyncPermissionBanner />
+      </ClientSyncProvider>,
+    );
+    expect(screen.queryByTestId('sync-permission-banner')).toBeNull();
   });
 });
