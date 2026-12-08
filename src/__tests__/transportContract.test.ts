@@ -244,4 +244,54 @@ describe('ISyncTransport + runSyncCycle contract', () => {
     expect(store.items.get('i1')?.title).toBe('RemoteWinner');
     expect(engine.getPendingDeltas('drive').length).toBe(0);
   });
+
+  it('auto-merges fields listed in autoMergeFields without triggering conflicts', () => {
+    const tables = [
+      createSyncedTableAdapter<{ id: string; title: string; last_refreshed?: string }>({
+        name: 'items',
+        syncPolicy: 'always',
+        autoMergeFields: ['last_refreshed'],
+        columns: [
+          { name: 'title', defaultValue: '' },
+          { name: 'last_refreshed', defaultValue: '' },
+        ],
+      }),
+    ];
+    const store = {
+      items: new Map(),
+      secret_nav: new Map(),
+      clear() {},
+      notify() {},
+    };
+    const { divergenceGuard } = createMemoryTransportHarness(
+      tables as unknown as ReturnType<typeof createSyncedTableAdapter>[],
+      store,
+      () => true,
+    );
+
+    const localPending: IDeltaLog[] = [
+      {
+        id: 'l1',
+        client_id: 'dev_a',
+        timestamp: '2026-12-08T12:00:00Z',
+        action: 'UPSERT',
+        table: 'items',
+        data: { id: 'i1', title: 'Same', last_refreshed: '2026-12-08T12:00:01Z' },
+      },
+    ];
+    const remoteDeltas: IDeltaLog[] = [
+      {
+        id: 'r1',
+        client_id: 'dev_b',
+        timestamp: '2026-12-08T12:00:05Z',
+        action: 'UPSERT',
+        table: 'items',
+        data: { id: 'i1', title: 'Same', last_refreshed: '2026-12-08T12:00:05Z' },
+      },
+    ];
+
+    const res = divergenceGuard.detectDeltaConflicts(localPending, remoteDeltas);
+    expect(res.conflicts.length).toBe(0);
+    expect(res.autoMergeableDeltas.length).toBe(1);
+  });
 });

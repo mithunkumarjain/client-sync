@@ -59,6 +59,7 @@ export interface IMigrationStep {
 export interface SyncedTableDefinition {
   name: string;
   syncPolicy?: SyncPolicy;
+  autoMergeFields?: string[];
   exportRows: (queryRows: SqlQueryRunner) => any[];
   importRows: (
     rows: any[],
@@ -94,6 +95,7 @@ export interface SyncedTableColumnDefinition {
 export interface SyncedTableAdapterOptions<T extends { id: string }> {
   name: string;
   syncPolicy?: SyncPolicy;
+  autoMergeFields?: string[];
   columns: (string | SyncedTableColumnDefinition)[];
   parseColumns?: boolean;
   mapRowToEntity?: (row: Record<string, unknown>) => T;

@@ -5,7 +5,7 @@ import type {
   ILocalSyncFolderHandle,
 } from './localTransport.js';
 import { resolveRuntimeTables, type ISyncProviderRuntime } from './runtime.js';
-import type { SyncProviderChannel } from '../types/index.js';
+import type { SyncedTableDefinition, SyncProviderChannel } from '../types/index.js';
 import type {
   DivergenceStatus,
   IDeltaLog,
@@ -30,6 +30,7 @@ export function detectDeltaConflicts(
   localPending: IDeltaLog[],
   remoteDeltas: IDeltaLog[],
   isResolved: (delta: IDeltaLog) => boolean = () => false,
+  tables: SyncedTableDefinition[] = [],
 ): {
   conflicts: IRecordConflict[];
   autoMergeableDeltas: IDeltaLog[];
@@ -37,6 +38,13 @@ export function detectDeltaConflicts(
   localOnlyDeltas: IDeltaLog[];
   conflictedRemoteDeltas: IDeltaLog[];
 } {
+  const autoMergeByTable = new Map<string, Set<string>>();
+  for (const t of tables) {
+    if (t.autoMergeFields && t.autoMergeFields.length > 0) {
+      autoMergeByTable.set(t.name, new Set(t.autoMergeFields));
+    }
+  }
+
   const localByRecord = new Map<string, IDeltaLog>();
   for (const d of localPending) {
     localByRecord.set(`${d.table}:${d.data.id}`, d);
@@ -57,13 +65,14 @@ export function detectDeltaConflicts(
       continue;
     }
 
+    const tableAutoMerge = autoMergeByTable.get(remote.table);
     const fieldConflicts: IFieldConflict[] = [];
     const allFields = new Set([
       ...Object.keys(local.data || {}),
       ...Object.keys(remote.data || {}),
     ]);
     for (const field of allFields) {
-      if (field === 'id' || field === 'updated_at') continue;
+      if (field === 'id' || field === 'updated_at' || tableAutoMerge?.has(field)) continue;
       const lv = local.data[field];
       const rv = remote.data[field];
       if (lv !== undefined && rv !== undefined && JSON.stringify(lv) !== JSON.stringify(rv)) {
@@ -177,7 +186,18 @@ export function createDivergenceGuard(runtime: ISyncProviderRuntime) {
 
   return {
     evaluateDivergence,
-    detectDeltaConflicts,
+    detectDeltaConflicts: (
+      localPending: IDeltaLog[],
+      remoteDeltas: IDeltaLog[],
+      isResolved?: (delta: IDeltaLog) => boolean,
+      tables?: SyncedTableDefinition[],
+    ) =>
+      detectDeltaConflicts(
+        localPending,
+        remoteDeltas,
+        isResolved,
+        tables ?? resolveRuntimeTables(runtime.tables),
+      ),
     getAppliedDeltaSet,
     saveAppliedDeltaSet,
     applyDeltaList,

@@ -141,7 +141,12 @@ export async function runSyncCycle(
   );
 
   if (scopedForeign.length > 0 && scopedPending.length > 0) {
-    const detection = divergenceGuard.detectDeltaConflicts(scopedPending, scopedForeign);
+    const detection = divergenceGuard.detectDeltaConflicts(
+      scopedPending,
+      scopedForeign,
+      undefined,
+      tables,
+    );
     if (detection.conflicts.length > 0) {
       return {
         status: 'CONFLICTS',
