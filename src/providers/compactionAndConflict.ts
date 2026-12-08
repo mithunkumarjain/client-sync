@@ -34,6 +34,7 @@ export function detectDeltaConflicts(
   autoMergeableDeltas: IDeltaLog[];
   safeRemoteDeltas: IDeltaLog[];
   localOnlyDeltas: IDeltaLog[];
+  conflictedRemoteDeltas: IDeltaLog[];
 } {
   const localByRecord = new Map<string, IDeltaLog>();
   for (const d of localPending) {
@@ -43,6 +44,7 @@ export function detectDeltaConflicts(
   const conflicts: IRecordConflict[] = [];
   const autoMergeableDeltas: IDeltaLog[] = [];
   const safeRemoteDeltas: IDeltaLog[] = [];
+  const conflictedRemoteDeltas: IDeltaLog[] = [];
   const conflictedKeys = new Set<string>();
 
   for (const remote of remoteDeltas) {
@@ -75,6 +77,7 @@ export function detectDeltaConflicts(
 
     if (fieldConflicts.length > 0 || local.action !== remote.action) {
       conflictedKeys.add(key);
+      conflictedRemoteDeltas.push(remote);
       conflicts.push({
         table: remote.table,
         recordId: remote.data.id,
@@ -85,6 +88,8 @@ export function detectDeltaConflicts(
             remote.data.id,
         ),
         conflicts: fieldConflicts,
+        localAction: local.action,
+        remoteAction: remote.action,
         localData: local.data,
         remoteData: remote.data,
       });
@@ -102,6 +107,7 @@ export function detectDeltaConflicts(
     autoMergeableDeltas,
     safeRemoteDeltas,
     localOnlyDeltas,
+    conflictedRemoteDeltas,
   };
 }
 

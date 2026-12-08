@@ -192,6 +192,8 @@ export interface IRecordConflict {
   remoteTitle?: string;
   metadata?: Record<string, unknown>;
   conflicts: IFieldConflict[];
+  localAction?: 'UPSERT' | 'DELETE';
+  remoteAction?: 'UPSERT' | 'DELETE';
   localData: Record<string, any>;
   remoteData: Record<string, any>;
 }

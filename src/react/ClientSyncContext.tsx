@@ -40,8 +40,10 @@ export interface IClientSyncConflictPayload {
   provider: 'local' | 'drive';
   conflicts: IRecordConflict[];
   autoMergedCount: number;
+  autoMergeableDeltas?: IDeltaLog[];
   safeRemoteDeltas: IDeltaLog[];
   localOnlyDeltas: IDeltaLog[];
+  conflictedRemoteDeltas?: IDeltaLog[];
 }
 
 export interface IManualBackupResult {
@@ -776,8 +778,10 @@ export function ClientSyncProvider({
               provider: 'drive',
               conflicts: detection.conflicts,
               autoMergedCount: detection.autoMergeableDeltas.length,
+              autoMergeableDeltas: detection.autoMergeableDeltas,
               safeRemoteDeltas: detection.safeRemoteDeltas,
               localOnlyDeltas: detection.localOnlyDeltas,
+              conflictedRemoteDeltas: detection.conflictedRemoteDeltas,
             };
             setConflictPayload(payload);
             onConflictsDetectedRef.current?.(payload);
@@ -870,28 +874,74 @@ export function ClientSyncProvider({
       try {
         await capturePreSyncSnapshot();
         const remoteWins: IDeltaLog[] = [];
+        const remoteWinnerKeys = new Set<string>();
         for (const c of conflictPayload.conflicts) {
           if (decisions[c.recordId] === 'REMOTE') {
+            remoteWinnerKeys.add(`${c.table}:${c.recordId}`);
             remoteWins.push({
               id: `resolved_${c.recordId}_${Date.now()}`,
               client_id: 'remote_resolution',
               timestamp: new Date().toISOString(),
-              action: 'UPSERT',
+              action: c.remoteAction ?? 'UPSERT',
               table: c.table,
               data: { id: c.recordId, ...c.remoteData },
             });
           }
         }
         divergenceGuard.applyDeltaList(
-          [...conflictPayload.safeRemoteDeltas, ...remoteWins],
+          [
+            ...conflictPayload.safeRemoteDeltas,
+            ...(conflictPayload.autoMergeableDeltas ?? []),
+            ...remoteWins,
+          ],
           conflictPayload.provider,
         );
+
+        if (conflictPayload.provider === 'drive') {
+          const appliedKey = `${storagePrefix}_gdrive_applied_deltas`;
+          const appliedSet = divergenceGuard.getAppliedDeltaSet(appliedKey);
+          const allRemoteDeltas = [
+            ...conflictPayload.safeRemoteDeltas,
+            ...(conflictPayload.autoMergeableDeltas ?? []),
+            ...(conflictPayload.conflictedRemoteDeltas ?? []),
+          ];
+          for (const d of allRemoteDeltas) {
+            const driveDelta = d as IDeltaLog & { _driveFileId?: string; _driveFileName?: string };
+            if (driveDelta._driveFileId) appliedSet.add(driveDelta._driveFileId);
+            if (driveDelta._driveFileName) appliedSet.add(driveDelta._driveFileName);
+            appliedSet.add(d.id);
+          }
+          divergenceGuard.saveAppliedDeltaSet(appliedKey, appliedSet);
+
+          const pendingDrive = engine.getPendingDeltas('drive');
+          for (const pd of pendingDrive) {
+            if (remoteWinnerKeys.has(`${pd.table}:${pd.data?.id}`)) {
+              engine.removePendingDelta('drive', pd.id);
+            }
+          }
+        }
+
         setConflictPayload(null);
+        refreshCounts();
+        if (conflictPayload.provider === 'drive' && driveSession && driveEnabled && isOnline) {
+          void syncDriveSession(driveSession);
+        }
       } finally {
         setIsResolvingConflicts(false);
       }
     },
-    [capturePreSyncSnapshot, conflictPayload, divergenceGuard],
+    [
+      capturePreSyncSnapshot,
+      conflictPayload,
+      divergenceGuard,
+      driveEnabled,
+      driveSession,
+      engine,
+      isOnline,
+      refreshCounts,
+      storagePrefix,
+      syncDriveSession,
+    ],
   );
 
   const dismissConflicts = useCallback(() => {

@@ -13,6 +13,21 @@ export interface ConflictResolutionModalProps {
 
 const EMPTY_CONFLICTS: IRecordConflict[] = [];
 
+function formatConflictValue(value: unknown): string {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'object') {
+    try {
+      const json = JSON.stringify(value);
+      return json.length > 140 ? `${json.slice(0, 137)}...` : json;
+    } catch {
+      return String(value);
+    }
+  }
+  const str = String(value);
+  return str.length > 140 ? `${str.slice(0, 137)}...` : str;
+}
+
 export function ConflictResolutionModal({
   isOpen: explicitOpen,
   conflicts: explicitConflicts,
@@ -126,10 +141,27 @@ export function ConflictResolutionModal({
                   }}
                 >
                   <span style={{ fontWeight: 600 }}>{fc.fieldLabel}</span>
-                  <span>This Device: {String(fc.localValue)}</span>
-                  <span>Synced: {String(fc.remoteValue)}</span>
+                  <span>This Device: {formatConflictValue(fc.localValue)}</span>
+                  <span>Synced: {formatConflictValue(fc.remoteValue)}</span>
                 </div>
               ))}
+              {conflict.conflicts.length === 0 &&
+                conflict.localAction &&
+                conflict.remoteAction &&
+                conflict.localAction !== conflict.remoteAction && (
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      display: 'grid',
+                      gridTemplateColumns: '120px 1fr 1fr',
+                      gap: '8px',
+                    }}
+                  >
+                    <span style={{ fontWeight: 600 }}>Action</span>
+                    <span>This Device: {conflict.localAction}</span>
+                    <span>Synced: {conflict.remoteAction}</span>
+                  </div>
+                )}
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button
                   type="button"

@@ -177,4 +177,56 @@ describe('@mithunkumarjain/client-sync/react v0.3.0', () => {
     const pillError = screen.getByTestId('sync-pill-error');
     expect(pillError.textContent).toContain('Google Client ID is not configured');
   });
+
+  it('formats object conflict values and action-only conflicts in ConflictResolutionModal', () => {
+    const { store, tables, engine } = createSetup();
+    const onResolve = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <ClientSyncProvider
+        appName="PortBlend"
+        storagePrefix="portblend"
+        engine={engine}
+        tables={tables}
+        store={store}
+      >
+        <ConflictResolutionModal
+          isOpen
+          onResolve={onResolve}
+          conflicts={[
+            {
+              table: 'portfolios',
+              recordId: 'p1',
+              displayTitle: 'Default Portfolio',
+              conflicts: [
+                {
+                  fieldName: 'weights',
+                  fieldLabel: 'weights',
+                  localValue: { A: 50 },
+                  remoteValue: { A: 60 },
+                },
+              ],
+              localData: { id: 'p1', weights: { A: 50 } },
+              remoteData: { id: 'p1', weights: { A: 60 } },
+            },
+            {
+              table: 'series_meta',
+              recordId: 's1',
+              displayTitle: 'NIFTY50',
+              conflicts: [],
+              localAction: 'UPSERT',
+              remoteAction: 'DELETE',
+              localData: { id: 's1' },
+              remoteData: { id: 's1' },
+            },
+          ]}
+        />
+      </ClientSyncProvider>,
+    );
+
+    expect(screen.getByText('This Device: {"A":50}')).toBeTruthy();
+    expect(screen.getByText('Synced: {"A":60}')).toBeTruthy();
+    expect(screen.getByText('This Device: UPSERT')).toBeTruthy();
+    expect(screen.getByText('Synced: DELETE')).toBeTruthy();
+  });
 });

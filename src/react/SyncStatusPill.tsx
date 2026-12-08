@@ -104,21 +104,29 @@ export function SyncStatusPill({
   const sync = useClientSync();
   const [open, setOpen] = useState(false);
 
+  const isSyncingOrConnecting =
+    sync.localStatus === 'SYNCING' ||
+    sync.localStatus === 'CONNECTING' ||
+    sync.driveStatus === 'SYNCING' ||
+    sync.driveStatus === 'CONNECTING';
+
   const label = sync.isBackingUp
     ? 'Backing Up...'
-    : sync.overallStatus === 'all-synced'
-      ? 'All Synced'
-      : sync.overallStatus === 'partial-synced'
-        ? sync.localStatus !== 'OFF'
-          ? 'Local Synced'
-          : 'Drive Synced'
-        : sync.overallStatus === 'needs-permission'
-          ? 'Grant Permission'
-          : sync.overallStatus === 'offline'
-            ? 'Offline'
-            : sync.overallStatus === 'error'
-              ? 'Sync Error'
-              : 'Sync Off';
+    : isSyncingOrConnecting
+      ? 'Syncing...'
+      : sync.overallStatus === 'all-synced'
+        ? 'All Synced'
+        : sync.overallStatus === 'partial-synced'
+          ? sync.localStatus !== 'OFF'
+            ? 'Local Synced'
+            : 'Drive Synced'
+          : sync.overallStatus === 'needs-permission'
+            ? 'Grant Permission'
+            : sync.overallStatus === 'offline'
+              ? 'Offline'
+              : sync.overallStatus === 'error'
+                ? 'Sync Error'
+                : 'Sync Off';
 
   const Icon =
     sync.overallStatus === 'offline'
