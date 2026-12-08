@@ -43,6 +43,7 @@ import {
 import { resolveSyncConflicts } from '../orchestrator/conflictResolver.js';
 import { runSyncCycle } from '../orchestrator/syncCycle.js';
 import type { IDeltaLog } from '../providers/index.js';
+import { shouldSyncTable } from '../tables/tableFilter.js';
 import type {
   IsTableEnabledPredicate,
   ISyncStore,
@@ -279,8 +280,21 @@ export function ClientSyncProvider({
   const divergenceGuard = useMemo(() => createDivergenceGuard(runtime), [runtime]);
 
   const refreshCounts = useCallback(() => {
-    setLocalPendingCount(engine.getPendingDeltas('local').length);
-    setDrivePendingCount(engine.getPendingDeltas('drive').length);
+    const resolvedTables =
+      typeof tablesRef.current === 'function'
+        ? tablesRef.current()
+        : tablesRef.current;
+    const countScoped = (channel: 'local' | 'drive') =>
+      engine.getPendingDeltas(channel).filter((d) => {
+        const tableDef = resolvedTables.find((t) => t.name === d.table);
+        const target = tableDef ?? { name: d.table, syncPolicy: 'always' as const };
+        return shouldSyncTable(target, isTableEnabledRef.current, {
+          channel,
+          mode: 'push',
+        });
+      }).length;
+    setLocalPendingCount(countScoped('local'));
+    setDrivePendingCount(countScoped('drive'));
   }, [engine]);
 
   const loadSnapshots = useCallback(async (): Promise<ISafeSyncSnapshotMetadata[]> => {

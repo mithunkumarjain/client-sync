@@ -31,35 +31,49 @@ export function SyncStatusPill({
     sync.driveStatus === 'SYNCING' ||
     sync.driveStatus === 'CONNECTING';
 
+  const hasPending = sync.totalPendingCount > 0;
   const label = sync.isBackingUp
     ? 'Backing Up...'
     : isSyncingOrConnecting
       ? 'Syncing...'
-      : sync.overallStatus === 'all-synced'
-        ? 'All Synced'
-        : sync.overallStatus === 'partial-synced'
-          ? sync.localStatus !== 'OFF'
-            ? 'Local Synced'
-            : 'Drive Synced'
-          : sync.overallStatus === 'needs-permission'
-            ? 'Grant Permission'
-            : sync.overallStatus === 'offline'
-              ? 'Offline'
-              : sync.overallStatus === 'error'
-                ? 'Sync Error'
-                : 'Sync Off';
+      : sync.overallStatus === 'needs-permission'
+        ? 'Grant Permission'
+        : sync.overallStatus === 'offline'
+          ? 'Offline'
+          : sync.overallStatus === 'error'
+            ? 'Sync Error'
+            : hasPending && (sync.overallStatus === 'all-synced' || sync.overallStatus === 'partial-synced')
+              ? 'Pending Sync'
+              : sync.overallStatus === 'all-synced'
+                ? 'All Synced'
+                : sync.overallStatus === 'partial-synced'
+                  ? sync.localStatus !== 'OFF'
+                    ? 'Local Synced'
+                    : 'Drive Synced'
+                  : 'Sync Off';
 
   const Icon =
     sync.overallStatus === 'offline'
       ? WifiOff
       : sync.overallStatus === 'needs-permission' || sync.overallStatus === 'error'
         ? AlertTriangle
-        : sync.overallStatus === 'all-synced'
+        : sync.overallStatus === 'all-synced' && !hasPending
           ? CheckCircle2
           : Cloud;
 
-  const localSyncBadge = formatSyncBadge(sync.localStatus);
-  const driveSyncBadge = formatSyncBadge(sync.driveStatus);
+  const formatWithPending = (status: Parameters<typeof formatSyncBadge>[0], pendingCount: number) => {
+    if (status === 'SYNCED' && pendingCount > 0) {
+      return {
+        text: `${pendingCount} Pending`,
+        color: 'var(--warning, #d97706)',
+        bg: 'var(--warning-bg, rgba(217, 119, 6, 0.14))',
+      };
+    }
+    return formatSyncBadge(status);
+  };
+
+  const localSyncBadge = formatWithPending(sync.localStatus, sync.localPendingCount);
+  const driveSyncBadge = formatWithPending(sync.driveStatus, sync.drivePendingCount);
   const localBackupBadge = formatBackupBadge(
     sync.localLastSnapshotDate,
     sync.localStatus !== 'OFF',

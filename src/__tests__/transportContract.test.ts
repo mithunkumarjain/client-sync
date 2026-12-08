@@ -151,6 +151,8 @@ describe('ISyncTransport + runSyncCycle contract', () => {
     expect(result.status).toBe('SYNCED');
     expect(pushed.map((d) => d.table)).toEqual(['items']);
     expect(store.secret_nav.has('s2')).toBe(false);
+    expect(engine.getPendingDeltas('drive').length).toBe(0);
+    expect(engine.getPendingDeltas('local').some((d) => d.table === 'secret_nav')).toBe(true);
   });
 
   it('clears tombstones on explicit REMOTE conflict resolution', async () => {

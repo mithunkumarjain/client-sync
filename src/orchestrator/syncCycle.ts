@@ -133,13 +133,17 @@ export async function runSyncCycle(
     channel,
     'pull',
   );
-  const scopedPending = filterDeltasByScope(
-    engine.getPendingDeltas(channel),
-    tables,
-    isTableEnabled,
-    channel,
-    'push',
-  );
+  const allPending = engine.getPendingDeltas(channel);
+  const scopedPending: IDeltaLog[] = [];
+  for (const delta of allPending) {
+    const tableDef = tables.find((t) => t.name === delta.table);
+    const target = tableDef ?? { name: delta.table, syncPolicy: 'always' as const };
+    if (shouldSyncTable(target, isTableEnabled, { channel, mode: 'push' })) {
+      scopedPending.push(delta);
+    } else {
+      engine.removePendingDelta(channel, delta.id);
+    }
+  }
 
   if (scopedForeign.length > 0 && scopedPending.length > 0) {
     const detection = divergenceGuard.detectDeltaConflicts(
