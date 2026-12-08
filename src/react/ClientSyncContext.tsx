@@ -222,7 +222,9 @@ export function ClientSyncProvider({
   const hasBootedRef = useRef(false);
   const lastFocusSyncMsRef = useRef(0);
   const localSyncingRef = useRef(false);
+  const localSyncQueuedRef = useRef(false);
   const driveSyncingRef = useRef(false);
+  const driveSyncQueuedRef = useRef(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tablesRef = useRef(tables);
   tablesRef.current = tables;
@@ -486,7 +488,11 @@ export function ClientSyncProvider({
 
   const syncLocalFolder = useCallback(
     async (folder: ILocalSyncFolderHandle) => {
-      if (localSyncingRef.current || conflictPayloadRef.current?.provider === 'local') return;
+      if (conflictPayloadRef.current?.provider === 'local') return;
+      if (localSyncingRef.current) {
+        localSyncQueuedRef.current = true;
+        return;
+      }
       localSyncingRef.current = true;
       setLocalStatus('SYNCING');
       try {
@@ -556,6 +562,10 @@ export function ClientSyncProvider({
       } finally {
         localSyncingRef.current = false;
         refreshCounts();
+        if (localSyncQueuedRef.current) {
+          localSyncQueuedRef.current = false;
+          void syncLocalFolder(folder);
+        }
       }
     },
     [
@@ -579,7 +589,11 @@ export function ClientSyncProvider({
         setDriveStatus('OFFLINE');
         return;
       }
-      if (driveSyncingRef.current || conflictPayloadRef.current) return;
+      if (conflictPayloadRef.current) return;
+      if (driveSyncingRef.current) {
+        driveSyncQueuedRef.current = true;
+        return;
+      }
       driveSyncingRef.current = true;
       setDriveStatus('SYNCING');
       try {
@@ -645,6 +659,10 @@ export function ClientSyncProvider({
       } finally {
         driveSyncingRef.current = false;
         refreshCounts();
+        if (driveSyncQueuedRef.current) {
+          driveSyncQueuedRef.current = false;
+          void syncDriveSession(session);
+        }
       }
     },
     [

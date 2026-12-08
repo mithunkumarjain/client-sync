@@ -43,6 +43,25 @@ if (!fs.existsSync(pkgPath)) {
     errors.push('package.json does not declare @mithunkumarjain/client-sync');
   } else if (String(dep).startsWith('file:')) {
     errors.push(`@mithunkumarjain/client-sync must use a published semver range, found "${dep}"`);
+  } else {
+    const installedPkgPath = path.join(opts.root, 'node_modules', '@mithunkumarjain', 'client-sync', 'package.json');
+    if (!fs.existsSync(installedPkgPath)) {
+      errors.push('node_modules/@mithunkumarjain/client-sync is not installed (run npm install)');
+    } else {
+      const installedVer = JSON.parse(fs.readFileSync(installedPkgPath, 'utf8')).version;
+      const wanted = String(dep).replace(/^[~^>=<\s]+/, '');
+      if (installedVer && wanted && installedVer.localeCompare(wanted, undefined, { numeric: true }) < 0) {
+        errors.push(`Installed @mithunkumarjain/client-sync@${installedVer} is older than package.json "${dep}" (run npm install)`);
+      }
+      const viteMetaPath = path.join(opts.root, 'node_modules', '.vite', 'deps', '_metadata.json');
+      if (fs.existsSync(viteMetaPath)) {
+        const installedMtime = fs.statSync(installedPkgPath).mtimeMs;
+        const viteMtime = fs.statSync(viteMetaPath).mtimeMs;
+        if (viteMtime < installedMtime) {
+          warnings.push('Vite .vite/deps cache is older than installed client-sync; restart npm run dev');
+        }
+      }
+    }
   }
 }
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createClientSyncEngine,
@@ -228,5 +228,45 @@ describe('@mithunkumarjain/client-sync/react v0.3.0', () => {
     expect(screen.getByText('Synced: {"A":60}')).toBeTruthy();
     expect(screen.getByText('This Device: UPSERT')).toBeTruthy();
     expect(screen.getByText('Synced: DELETE')).toBeTruthy();
+  });
+
+  it('SyncStatusPill shows Pending Sync instead of Synced when pending deltas exist', async () => {
+    localStorage.setItem('portblend_gdrive_sync_enabled_default', 'true');
+    localStorage.setItem('gdrive_sync_enabled', 'true');
+    localStorage.setItem('gdrive_token', 'mock_token');
+    localStorage.setItem('gdrive_token_expires_at', String(Date.now() + 3600_000));
+    localStorage.setItem('gdrive_email', 'test@example.com');
+
+    const { store, tables, engine } = createSetup();
+
+    render(
+      <ClientSyncProvider
+        appName="PortBlend"
+        storagePrefix="portblend"
+        engine={engine}
+        tables={tables}
+        store={store}
+        debouncePushMs={60_000}
+      >
+        <SyncStatusPill />
+      </ClientSyncProvider>,
+    );
+
+    const pill = screen.getByRole('button', { name: 'Sync Destinations Status' });
+    await waitFor(() => {
+      expect(pill.textContent).toContain('Drive Synced');
+    });
+
+    act(() => {
+      engine.logLocalMutation('UPSERT', 'items', { id: 'p_pending', title: 'Pending Item' });
+    });
+
+    await waitFor(() => {
+      expect(pill.textContent).toContain('Pending Sync');
+    });
+    expect(pill.textContent).not.toContain('Drive Synced');
+    expect(pill.textContent).not.toContain('All Synced');
+
+    localStorage.clear();
   });
 });
