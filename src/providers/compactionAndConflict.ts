@@ -5,6 +5,7 @@ import type {
   ILocalSyncFolderHandle,
 } from './localTransport.js';
 import { resolveRuntimeTables, type ISyncProviderRuntime } from './runtime.js';
+import type { SyncProviderChannel } from '../types/index.js';
 import type {
   DivergenceStatus,
   IDeltaLog,
@@ -136,7 +137,7 @@ export function saveAppliedDeltaSet(
 export function createDivergenceGuard(runtime: ISyncProviderRuntime) {
   function applyDeltaList(
     deltas: IDeltaLog[],
-    channel: 'local' | 'drive',
+    channel: SyncProviderChannel,
   ): number {
     const tables = resolveRuntimeTables(runtime.tables);
     let applied = 0;

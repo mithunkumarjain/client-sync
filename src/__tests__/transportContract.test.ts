@@ -1,0 +1,247 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createClientSyncEngine,
+  createSyncedTableAdapter,
+  type ISyncStore,
+} from '../index.js';
+import { resolveSyncConflicts } from '../orchestrator/conflictResolver.js';
+import { runSyncCycle } from '../orchestrator/syncCycle.js';
+import {
+  createDivergenceGuard,
+  createSyncConstants,
+  createSyncDiagnostics,
+  createVaultStore,
+  type IDeltaLog,
+  type ISyncTransport,
+} from '../providers/index.js';
+
+interface ItemRow {
+  id: string;
+  title: string;
+  updated_at: string;
+}
+
+interface SecretNavRow {
+  id: string;
+  nav: number;
+  updated_at: string;
+}
+
+function createMemoryTransportHarness(
+  tables: ReturnType<typeof createSyncedTableAdapter>[],
+  store: ISyncStore & { items: Map<string, ItemRow>; secret_nav: Map<string, SecretNavRow> },
+  isTableEnabled: (name: string, ctx?: { channel?: 'local' | 'drive'; mode?: string }) => boolean,
+) {
+  const engine = createClientSyncEngine({
+    storagePrefix: 'contract_test',
+    schemaVersion: 1,
+    baseSchemaDdl: `
+      CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at TEXT);
+      CREATE TABLE IF NOT EXISTS secret_nav (id TEXT PRIMARY KEY, nav REAL NOT NULL, updated_at TEXT);
+    `,
+    tables,
+    store,
+    channels: ['local', 'drive'],
+    isTableEnabled,
+  });
+
+  const runtime = {
+    appName: 'ContractTest',
+    storagePrefix: 'contract_test',
+    scopeKey: 'default',
+    constants: createSyncConstants('contract_test'),
+    engine,
+    tables,
+    isTableEnabled,
+    store,
+    vaultStore: createVaultStore('contract_test_vault'),
+    diagnostics: createSyncDiagnostics(),
+  };
+
+  return { engine, divergenceGuard: createDivergenceGuard(runtime) };
+}
+
+describe('ISyncTransport + runSyncCycle contract', () => {
+  it('enforces isTableEnabled on both push and pull for drive channel', async () => {
+    const store = {
+      items: new Map<string, ItemRow>(),
+      secret_nav: new Map<string, SecretNavRow>(),
+      clear() {
+        this.items.clear();
+        this.secret_nav.clear();
+      },
+      notify() {},
+    };
+    const tables = [
+      createSyncedTableAdapter<ItemRow>({
+        name: 'items',
+        syncPolicy: 'always',
+        columns: [
+          { name: 'title', defaultValue: '' },
+          { name: 'updated_at', defaultValue: '' },
+        ],
+        getStoreMap: (s) => s.items,
+      }),
+      createSyncedTableAdapter<SecretNavRow>({
+        name: 'secret_nav',
+        syncPolicy: 'optional',
+        columns: [
+          { name: 'nav', defaultValue: 0 },
+          { name: 'updated_at', defaultValue: '' },
+        ],
+        getStoreMap: (s) => s.secret_nav,
+      }),
+    ];
+
+    const { engine, divergenceGuard } = createMemoryTransportHarness(
+      tables as unknown as ReturnType<typeof createSyncedTableAdapter>[],
+      store,
+      (name, ctx) => (name === 'secret_nav' ? ctx?.channel === 'local' : true),
+    );
+    await engine.initSqliteDb();
+
+    engine.logLocalMutation('UPSERT', 'items', {
+      id: 'i1',
+      title: 'Public',
+      updated_at: '2026-12-08T00:00:00Z',
+    });
+    engine.logLocalMutation('UPSERT', 'secret_nav', {
+      id: 's1',
+      nav: 123,
+      updated_at: '2026-12-08T00:00:00Z',
+    });
+
+    const pushed: IDeltaLog[] = [];
+    const foreignSecretDelta: IDeltaLog = {
+      id: 'remote_secret_1',
+      client_id: 'other_device',
+      timestamp: '2026-12-08T00:01:00Z',
+      action: 'UPSERT',
+      table: 'secret_nav',
+      data: { id: 's2', nav: 999, updated_at: '2026-12-08T00:01:00Z' },
+    };
+
+    const driveTransport: ISyncTransport = {
+      channel: 'drive',
+      appliedDeltasStorageKey: 'contract_test_drive_applied',
+      async readMasterBaseline() {
+        return null;
+      },
+      async writeMasterBaseline() {},
+      async listRemoteDeltas() {
+        return [{ delta: foreignSecretDelta, trackingTokens: ['remote_secret_1'] }];
+      },
+      async pushDelta(delta) {
+        pushed.push(delta);
+        return [delta.id];
+      },
+    };
+
+    const result = await runSyncCycle({
+      transport: driveTransport,
+      engine,
+      store,
+      tables,
+      isTableEnabled: (name, ctx) => (name === 'secret_nav' ? ctx?.channel === 'local' : true),
+      divergenceGuard,
+      hydratedFlagKey: 'contract_test_hydrated',
+      autoCompact: false,
+    });
+
+    expect(result.status).toBe('SYNCED');
+    expect(pushed.map((d) => d.table)).toEqual(['items']);
+    expect(store.secret_nav.has('s2')).toBe(false);
+  });
+
+  it('clears tombstones on explicit REMOTE conflict resolution', async () => {
+    const store = {
+      items: new Map<string, ItemRow>(),
+      secret_nav: new Map<string, SecretNavRow>(),
+      clear() {
+        this.items.clear();
+        this.secret_nav.clear();
+      },
+      notify() {},
+    };
+    const tables = [
+      createSyncedTableAdapter<ItemRow>({
+        name: 'items',
+        syncPolicy: 'always',
+        columns: [
+          { name: 'title', defaultValue: '' },
+          { name: 'updated_at', defaultValue: '' },
+        ],
+        getStoreMap: (s) => s.items,
+      }),
+    ];
+
+    const { engine, divergenceGuard } = createMemoryTransportHarness(
+      tables as unknown as ReturnType<typeof createSyncedTableAdapter>[],
+      store,
+      () => true,
+    );
+    await engine.initSqliteDb();
+
+    engine.executeSql(
+      'INSERT OR REPLACE INTO deleted_records (entity_type, entity_id, deleted_at) VALUES (?, ?, ?)',
+      ['items', 'i1', '2099-01-01T00:00:00Z'],
+    );
+    engine.logLocalMutation('UPSERT', 'items', {
+      id: 'i1',
+      title: 'Local',
+      updated_at: '2026-12-08T00:00:00Z',
+    });
+
+    const remoteDelta: IDeltaLog & { _driveFileId?: string } = {
+      id: 'remote_i1',
+      _driveFileId: 'drive_file_1',
+      client_id: 'other_device',
+      timestamp: '2026-12-08T00:01:00Z',
+      action: 'UPSERT',
+      table: 'items',
+      data: { id: 'i1', title: 'RemoteWinner', updated_at: '2026-12-08T00:01:00Z' },
+    };
+
+    const transport: ISyncTransport = {
+      channel: 'drive',
+      appliedDeltasStorageKey: 'contract_test_drive_applied_2',
+      async readMasterBaseline() {
+        return null;
+      },
+      async writeMasterBaseline() {},
+      async listRemoteDeltas(applied) {
+        return applied.has('drive_file_1')
+          ? []
+          : [{ delta: remoteDelta, trackingTokens: ['drive_file_1', 'remote_i1'] }];
+      },
+      async pushDelta(d) {
+        return [d.id];
+      },
+    };
+
+    const first = await runSyncCycle({
+      transport,
+      engine,
+      store,
+      tables,
+      divergenceGuard,
+      hydratedFlagKey: 'contract_test_hydrated_2',
+      autoCompact: false,
+    });
+
+    expect(first.status).toBe('CONFLICTS');
+    if (first.status === 'CONFLICTS') {
+      await resolveSyncConflicts({
+        payload: first.payload,
+        decisions: { i1: 'REMOTE' },
+        storagePrefix: 'contract_test',
+        engine,
+        divergenceGuard,
+        capturePreSyncSnapshot: async () => {},
+      });
+    }
+
+    expect(store.items.get('i1')?.title).toBe('RemoteWinner');
+    expect(engine.getPendingDeltas('drive').length).toBe(0);
+  });
+});

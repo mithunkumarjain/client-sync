@@ -10,6 +10,7 @@ import React, {
 import type { ClientDbEngine } from '../db/clientDbEngine.js';
 import {
   createDivergenceGuard,
+  createDriveSyncTransport,
   createGDriveTransport,
   createLocalTransport,
   createSyncConstants,
@@ -21,7 +22,6 @@ import {
   requestGISToken,
   supportsLocalFileSystemAccess,
   VAULT_CONFIG,
-  type IDeltaLog,
   type ILocalSyncFolderHandle,
   type IRecordConflict,
   type ISafeSyncSnapshotMetadata,
@@ -30,6 +30,18 @@ import {
   type IVaultEntry,
   type UnifiedSyncStatus,
 } from '../providers/index.js';
+import {
+  mergeSnapshotMetadata,
+  readDriveBackupBuffer,
+  readDriveVaultManifestSnapshots,
+  readLocalBackupBuffer,
+  readLocalVaultManifestSnapshots,
+  todayDateStr,
+  toSnapshotMetadata,
+} from '../orchestrator/backupCoordinator.js';
+import { resolveSyncConflicts } from '../orchestrator/conflictResolver.js';
+import { runSyncCycle } from '../orchestrator/syncCycle.js';
+import type { IDeltaLog } from '../providers/index.js';
 import type {
   IsTableEnabledPredicate,
   ISyncStore,
@@ -141,176 +153,6 @@ const ClientSyncContext = createContext<IClientSyncContextValue | null>(null);
 
 const DEFAULT_LOCAL_POLL_MS = 10_000;
 const DEFAULT_DEBOUNCE_PUSH_MS = 800;
-
-function todayDateStr(): string {
-  return new Date().toISOString().split('T')[0];
-}
-
-function toSnapshotMetadata(
-  entry: IVaultEntry & { transactionCount?: number; categoryCount?: number },
-): ISafeSyncSnapshotMetadata {
-  let entityCounts = entry.entityCounts;
-  if (!entityCounts || Object.keys(entityCounts).length === 0) {
-    const legacy: Record<string, number> = {};
-    if (typeof entry.transactionCount === 'number') legacy.transactions = entry.transactionCount;
-    if (typeof entry.categoryCount === 'number') legacy.categories = entry.categoryCount;
-    if (Object.keys(legacy).length > 0) entityCounts = legacy;
-  }
-  return {
-    filename: entry.filename,
-    type: entry.type,
-    dateStr: entry.dateStr,
-    timestampMs: entry.timestampMs,
-    entityCounts,
-    fileSizeBytes: entry.fileSizeBytes,
-    contentDigest: entry.contentDigest,
-  };
-}
-
-function mergeSnapshotMetadata(
-  sources: ISafeSyncSnapshotMetadata[][],
-): ISafeSyncSnapshotMetadata[] {
-  const byName = new Map<string, ISafeSyncSnapshotMetadata>();
-  for (const list of sources) {
-    for (const item of list) {
-      if (!item?.filename) continue;
-      const existing = byName.get(item.filename);
-      if (!existing) {
-        byName.set(item.filename, item);
-        continue;
-      }
-      const existingCounts = existing.entityCounts && Object.keys(existing.entityCounts).length > 0;
-      const nextCounts = item.entityCounts && Object.keys(item.entityCounts).length > 0;
-      byName.set(item.filename, {
-        ...existing,
-        ...item,
-        entityCounts: nextCounts ? item.entityCounts : existingCounts ? existing.entityCounts : undefined,
-      });
-    }
-  }
-  return Array.from(byName.values()).sort((a, b) => b.timestampMs - a.timestampMs);
-}
-
-async function readLocalVaultManifestSnapshots(
-  folder: ILocalSyncFolderHandle | null,
-  dirData: string,
-  dirBackups: string,
-  manifestName: string,
-): Promise<ISafeSyncSnapshotMetadata[]> {
-  if (!folder?.handle) return [];
-  try {
-    const dataDir = await folder.handle.getDirectoryHandle(dirData, { create: false });
-    const backupsDir = await dataDir.getDirectoryHandle(dirBackups, { create: false });
-    try {
-      const fh = await backupsDir.getFileHandle(manifestName, { create: false });
-      const file = await fh.getFile();
-      const parsed = JSON.parse(await file.text()) as { snapshots?: unknown[] };
-      if (Array.isArray(parsed?.snapshots)) {
-        return parsed.snapshots.map((s) => toSnapshotMetadata(s as IVaultEntry));
-      }
-    } catch {}
-    const discovered: ISafeSyncSnapshotMetadata[] = [];
-    for await (const entry of (backupsDir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
-      if (entry.kind === 'file' && entry.name.endsWith('.sqlite') && !entry.name.endsWith('.tmp')) {
-        const file = await (entry as FileSystemFileHandle).getFile();
-        const type: ISafeSyncSnapshotMetadata['type'] = entry.name.startsWith('manual_')
-          ? 'manual'
-          : entry.name.startsWith('pre_restore_')
-            ? 'pre_restore'
-            : entry.name.startsWith('pre_sync')
-              ? 'pre_sync'
-              : 'daily_milestone';
-        const dateMatch = entry.name.match(/(\d{4}-\d{2}-\d{2})/);
-        discovered.push({
-          filename: entry.name,
-          type,
-          dateStr: dateMatch ? dateMatch[1] : new Date(file.lastModified).toISOString().split('T')[0],
-          timestampMs: file.lastModified,
-          fileSizeBytes: file.size,
-          contentDigest: '',
-        });
-      }
-    }
-    return discovered;
-  } catch {
-    return [];
-  }
-}
-
-async function readLocalBackupBuffer(
-  folder: ILocalSyncFolderHandle | null,
-  dirData: string,
-  dirBackups: string,
-  filename: string,
-): Promise<Uint8Array | null> {
-  if (!folder?.handle) return null;
-  try {
-    const dataDir = await folder.handle.getDirectoryHandle(dirData, { create: false });
-    const backupsDir = await dataDir.getDirectoryHandle(dirBackups, { create: false });
-    const fh = await backupsDir.getFileHandle(filename, { create: false });
-    const file = await fh.getFile();
-    return new Uint8Array(await file.arrayBuffer());
-  } catch {
-    return null;
-  }
-}
-
-async function readDriveVaultManifestSnapshots(
-  accessToken: string | undefined,
-  backupsFolderId: string | undefined,
-  manifestName: string,
-): Promise<ISafeSyncSnapshotMetadata[]> {
-  if (!accessToken || !backupsFolderId || typeof fetch === 'undefined') return [];
-  try {
-    const q = encodeURIComponent(`name = '${manifestName}' and '${backupsFolderId}' in parents and trashed = false`);
-    const listRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&spaces=drive`,
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    );
-    if (!listRes.ok) return [];
-    const data = (await listRes.json()) as { files?: { id: string }[] };
-    const fileId = data.files?.[0]?.id;
-    if (!fileId) return [];
-    const fileRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    );
-    if (!fileRes.ok) return [];
-    const parsed = (await fileRes.json()) as { snapshots?: unknown[] };
-    return Array.isArray(parsed?.snapshots)
-      ? parsed.snapshots.map((s) => toSnapshotMetadata(s as IVaultEntry))
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-async function readDriveBackupBuffer(
-  accessToken: string | undefined,
-  backupsFolderId: string | undefined,
-  filename: string,
-): Promise<Uint8Array | null> {
-  if (!accessToken || !backupsFolderId || typeof fetch === 'undefined') return null;
-  try {
-    const q = encodeURIComponent(`name = '${filename}' and '${backupsFolderId}' in parents and trashed = false`);
-    const listRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)&spaces=drive`,
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    );
-    if (!listRes.ok) return null;
-    const data = (await listRes.json()) as { files?: { id: string }[] };
-    const fileId = data.files?.[0]?.id;
-    if (!fileId) return null;
-    const fileRes = await fetch(
-      `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    );
-    if (!fileRes.ok) return null;
-    return new Uint8Array(await fileRes.arrayBuffer());
-  } catch {
-    return null;
-  }
-}
 
 export function ClientSyncProvider({
   appName,
@@ -763,70 +605,36 @@ export function ClientSyncProvider({
         driveFoldersRef.current = folders;
 
         const appliedKey = `${storagePrefix}_gdrive_applied_deltas`;
-        const appliedSet = divergenceGuard.getAppliedDeltaSet(appliedKey);
-        const remoteDeltas = await gdriveTransport.fetchRemoteDeltas(
-          folders.deltasFolderId,
+        const driveHydratedKey = `${storagePrefix}_gdrive_hydrated_v1`;
+        const transport = createDriveSyncTransport(
+          gdriveTransport,
+          folders,
           session.accessToken,
-          appliedSet,
+          constants.FILE_DRIVE_MASTER_SQLITE,
+          appliedKey,
         );
-        const myClientId = engine.getClientId();
-        const unappliedForeign = remoteDeltas.filter((d) => d.client_id !== myClientId);
-        const pending = engine.getPendingDeltas('drive');
+        const resolvedTables =
+          typeof tablesRef.current === 'function'
+            ? tablesRef.current()
+            : tablesRef.current;
 
-        if (unappliedForeign.length > 0 && pending.length > 0) {
-          const detection = divergenceGuard.detectDeltaConflicts(pending, unappliedForeign);
-          if (detection.conflicts.length > 0) {
-            const payload: IClientSyncConflictPayload = {
-              provider: 'drive',
-              conflicts: detection.conflicts,
-              autoMergedCount: detection.autoMergeableDeltas.length,
-              autoMergeableDeltas: detection.autoMergeableDeltas,
-              safeRemoteDeltas: detection.safeRemoteDeltas,
-              localOnlyDeltas: detection.localOnlyDeltas,
-              conflictedRemoteDeltas: detection.conflictedRemoteDeltas,
-            };
-            setConflictPayload(payload);
-            onConflictsDetectedRef.current?.(payload);
-            setDriveStatus('SYNCED');
-            return;
-          }
-        }
+        const cycle = await runSyncCycle({
+          transport,
+          engine,
+          store,
+          tables: resolvedTables,
+          isTableEnabled: isTableEnabledRef.current,
+          divergenceGuard,
+          hydratedFlagKey: driveHydratedKey,
+          autoCompact,
+          onBeforeHydrate: capturePreSyncSnapshot,
+        });
 
-        for (const delta of pending) {
-          const fileId = await gdriveTransport.uploadDeltaLog(
-            folders.deltasFolderId,
-            delta,
-            session.accessToken,
-          );
-          appliedSet.add(fileId);
-          engine.removePendingDelta('drive', delta.id);
-        }
-
-        if (unappliedForeign.length > 0) {
-          divergenceGuard.applyDeltaList(unappliedForeign, 'drive');
-          for (const d of unappliedForeign) {
-            if (d._driveFileId) appliedSet.add(d._driveFileId);
-            if (d._driveFileName) appliedSet.add(d._driveFileName);
-            appliedSet.add(d.id);
-          }
-        }
-        divergenceGuard.saveAppliedDeltaSet(appliedKey, appliedSet);
-
-        if (autoCompact && remoteDeltas.length > 0) {
-          try {
-            const manifest = await gdriveTransport.readManifest(
-              folders.dataFolderId,
-              session.accessToken,
-            );
-            if (gdriveTransport.isCompactionRequired(manifest, remoteDeltas.length)) {
-              await gdriveTransport.compactRemoteDeltas(
-                folders.dataFolderId,
-                folders.deltasFolderId,
-                folders.archiveFolderId,
-                session.accessToken,
-              );
-            }
-          } catch {}
+        if (cycle.status === 'CONFLICTS') {
+          setConflictPayload(cycle.payload);
+          onConflictsDetectedRef.current?.(cycle.payload);
+          setDriveStatus('SYNCED');
+          return;
         }
 
         if (onAfterSyncRef.current) {
@@ -858,6 +666,8 @@ export function ClientSyncProvider({
     [
       autoCompact,
       captureDailyMilestoneIfMissing,
+      capturePreSyncSnapshot,
+      constants.FILE_DRIVE_MASTER_SQLITE,
       diagnostics,
       divergenceGuard,
       driveLastSyncKey,
@@ -866,6 +676,7 @@ export function ClientSyncProvider({
       isOnline,
       refreshCounts,
       storagePrefix,
+      store,
     ],
   );
 
@@ -874,63 +685,18 @@ export function ClientSyncProvider({
       if (!conflictPayload) return;
       setIsResolvingConflicts(true);
       try {
-        await capturePreSyncSnapshot();
-        const remoteWins: IDeltaLog[] = [];
-        const remoteWinnerKeys = new Set<string>();
-        for (const c of conflictPayload.conflicts) {
-          if (decisions[c.recordId] === 'REMOTE') {
-            remoteWinnerKeys.add(`${c.table}:${c.recordId}`);
-            if (c.remoteAction !== 'DELETE') {
-              try {
-                engine.executeSql(
-                  'DELETE FROM deleted_records WHERE entity_type = ? AND entity_id = ?',
-                  [c.table, c.recordId],
-                );
-              } catch {}
-            }
-            remoteWins.push({
-              id: `resolved_${c.recordId}_${Date.now()}`,
-              client_id: 'remote_resolution',
-              timestamp: new Date().toISOString(),
-              action: c.remoteAction ?? 'UPSERT',
-              table: c.table,
-              data: { id: c.recordId, ...c.remoteData },
-            });
-          }
-        }
-        divergenceGuard.applyDeltaList(
-          [
-            ...conflictPayload.safeRemoteDeltas,
-            ...(conflictPayload.autoMergeableDeltas ?? []),
-            ...remoteWins,
-          ],
-          conflictPayload.provider,
-        );
-
-        if (conflictPayload.provider === 'drive') {
-          const appliedKey = `${storagePrefix}_gdrive_applied_deltas`;
-          const appliedSet = divergenceGuard.getAppliedDeltaSet(appliedKey);
-          const allRemoteDeltas = [
-            ...conflictPayload.safeRemoteDeltas,
-            ...(conflictPayload.autoMergeableDeltas ?? []),
-            ...(conflictPayload.conflictedRemoteDeltas ?? []),
-          ];
-          for (const d of allRemoteDeltas) {
-            const driveDelta = d as IDeltaLog & { _driveFileId?: string; _driveFileName?: string };
-            if (driveDelta._driveFileId) appliedSet.add(driveDelta._driveFileId);
-            if (driveDelta._driveFileName) appliedSet.add(driveDelta._driveFileName);
-            appliedSet.add(d.id);
-          }
-          divergenceGuard.saveAppliedDeltaSet(appliedKey, appliedSet);
-
-          const pendingDrive = engine.getPendingDeltas('drive');
-          for (const pd of pendingDrive) {
-            if (remoteWinnerKeys.has(`${pd.table}:${pd.data?.id}`)) {
-              engine.removePendingDelta('drive', pd.id);
-            }
-          }
-        }
-
+        await resolveSyncConflicts({
+          payload: {
+            ...conflictPayload,
+            autoMergeableDeltas: conflictPayload.autoMergeableDeltas ?? [],
+            conflictedRemoteDeltas: conflictPayload.conflictedRemoteDeltas ?? [],
+          },
+          decisions,
+          storagePrefix,
+          engine,
+          divergenceGuard,
+          capturePreSyncSnapshot,
+        });
         conflictPayloadRef.current = null;
         setConflictPayload(null);
         refreshCounts();

@@ -10,3 +10,4 @@ export * from './runtime.js';
 export * from './gdriveTransport.js';
 export * from './localTransport.js';
 export * from './compactionAndConflict.js';
+export * from './transport.js';
