@@ -134,7 +134,15 @@ export function createSyncedTableAdapter<T extends { id: string }>(
       if (tombstoned.length > 0) {
         const deletedAt = tombstoned[0]?.deleted_at;
         const recordTimestamp = data?.updated_at || data?.created_at;
-        if (!recordTimestamp || !deletedAt || String(recordTimestamp) <= String(deletedAt)) {
+        const recordMs = recordTimestamp ? Date.parse(String(recordTimestamp)) : Number.NaN;
+        const deletedMs = deletedAt ? Date.parse(String(deletedAt)) : Number.NaN;
+        const isStale =
+          !recordTimestamp ||
+          !deletedAt ||
+          (!Number.isNaN(recordMs) && !Number.isNaN(deletedMs)
+            ? recordMs <= deletedMs
+            : String(recordTimestamp) <= String(deletedAt));
+        if (isStale) {
           return;
         }
         executeSql(

@@ -561,14 +561,21 @@ export class ClientDbEngine {
     data: { id: string; [key: string]: unknown },
   ): IDeltaQueueItem {
     const deltaItem = this.deltaQueue.enqueueMutation(action, table, data);
-    if (action === 'DELETE' && this.dbInstance) {
+    if (this.dbInstance) {
       try {
-        this.dbInstance.exec({
-          sql: 'INSERT OR REPLACE INTO deleted_records (entity_type, entity_id, deleted_at) VALUES (?, ?, ?)',
-          bind: [table, data.id, deltaItem.timestamp],
-        });
+        if (action === 'DELETE') {
+          this.dbInstance.exec({
+            sql: 'INSERT OR REPLACE INTO deleted_records (entity_type, entity_id, deleted_at) VALUES (?, ?, ?)',
+            bind: [table, data.id, deltaItem.timestamp],
+          });
+        } else {
+          this.dbInstance.exec({
+            sql: 'DELETE FROM deleted_records WHERE entity_type = ? AND entity_id = ?',
+            bind: [table, data.id],
+          });
+        }
       } catch (e) {
-        console.warn('[client-sync] Failed to insert tombstone:', e);
+        console.warn('[client-sync] Failed to update tombstone:', e);
       }
     }
     return deltaItem;
