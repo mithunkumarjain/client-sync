@@ -1,4 +1,6 @@
 import type { SyncProviderChannel } from '../types/index.js';
+import { generateDeltaFilename } from './deltaFilename.js';
+import type { ILocalSyncFolderHandle } from './localTransport.js';
 import type { ICompactionResult, IDeltaLog } from './types.js';
 
 export interface IRemoteDeltaEntry {
@@ -18,11 +20,47 @@ export interface ISyncTransport {
 }
 
 export interface ILocalTransportLike {
-  readLocalBaseline(folder: any): Promise<{ dataset_id?: string } | null>;
-  publishInitialLocalBaseline(folder: any): Promise<any>;
-  writeLocalDeltaLog(folder: any, delta: IDeltaLog): Promise<void>;
-  compactLocalDeltas(folder: any): Promise<ICompactionResult>;
-  isLocalCompactionRequired(baseline: any, deltaCount: number): boolean;
+  readLocalBaseline(folder: ILocalSyncFolderHandle): Promise<{ dataset_id?: string } | null>;
+  readLocalBaselineBuffer(folder: ILocalSyncFolderHandle): Promise<Uint8Array | null>;
+  writeLocalBaseline(folder: ILocalSyncFolderHandle): Promise<unknown>;
+  listLocalDeltaEntries(
+    folder: ILocalSyncFolderHandle,
+    appliedSet?: Set<string>,
+  ): Promise<IRemoteDeltaEntry[]>;
+  writeLocalDeltaLog(folder: ILocalSyncFolderHandle, delta: IDeltaLog): Promise<void>;
+  compactLocalDeltas(folder: ILocalSyncFolderHandle): Promise<ICompactionResult>;
+  isLocalCompactionRequired(baseline: unknown, deltaCount: number): boolean;
+}
+
+export function createLocalSyncTransport(
+  localTransport: ILocalTransportLike,
+  folder: ILocalSyncFolderHandle,
+  baseline: { dataset_id?: string } | null,
+  appliedDeltasStorageKey: string,
+): ISyncTransport {
+  return {
+    channel: 'local',
+    appliedDeltasStorageKey,
+    readMasterBaseline() {
+      return localTransport.readLocalBaselineBuffer(folder);
+    },
+    async writeMasterBaseline() {
+      await localTransport.writeLocalBaseline(folder);
+    },
+    listRemoteDeltas(appliedSet) {
+      return localTransport.listLocalDeltaEntries(folder, appliedSet);
+    },
+    async pushDelta(delta) {
+      await localTransport.writeLocalDeltaLog(folder, delta);
+      return [generateDeltaFilename(delta), delta.id];
+    },
+    async shouldCompact(activeDeltaCount) {
+      return Boolean(baseline && localTransport.isLocalCompactionRequired(baseline, activeDeltaCount));
+    },
+    compact() {
+      return localTransport.compactLocalDeltas(folder);
+    },
+  };
 }
 
 export interface IDriveFolders {

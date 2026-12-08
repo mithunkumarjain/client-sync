@@ -12,6 +12,7 @@ import {
   createDivergenceGuard,
   createDriveSyncTransport,
   createGDriveTransport,
+  createLocalSyncTransport,
   createLocalTransport,
   createSyncConstants,
   createSyncDiagnostics,
@@ -50,6 +51,7 @@ import type {
 
 export interface IClientSyncConflictPayload {
   provider: 'local' | 'drive';
+  appliedDeltasStorageKey?: string;
   conflicts: IRecordConflict[];
   autoMergedCount: number;
   autoMergeableDeltas?: IDeltaLog[];
@@ -470,84 +472,50 @@ export function ClientSyncProvider({
 
   const syncLocalFolder = useCallback(
     async (folder: ILocalSyncFolderHandle) => {
-      if (localSyncingRef.current) return;
+      if (localSyncingRef.current || conflictPayloadRef.current?.provider === 'local') return;
       localSyncingRef.current = true;
       setLocalStatus('SYNCING');
       try {
         await localTransport.ensureLocalSyncFolderStructure(folder);
-        const pending = engine.getPendingDeltas('local');
-        for (const delta of pending) {
-          await localTransport.writeLocalDeltaLog(folder, delta);
-          engine.removePendingDelta('local', delta.id);
+        let baseline = await localTransport.readLocalBaseline(folder);
+        if (!baseline) {
+          baseline = await localTransport.writeLocalBaseline(folder);
+          if (baseline?.dataset_id && typeof localStorage !== 'undefined') {
+            localStorage.setItem(`${storagePrefix}_hydrated_baseline_${baseline.dataset_id}`, '1');
+          }
         }
 
-        const baseline = await localTransport.readLocalBaseline(folder);
-        if (!baseline) {
-          const created = await localTransport.writeLocalBaseline(folder);
-          if (created?.dataset_id && typeof localStorage !== 'undefined') {
-            localStorage.setItem(`${storagePrefix}_hydrated_baseline_${created.dataset_id}`, '1');
-          }
-        } else {
-          const resolvedTables =
-            typeof tablesRef.current === 'function'
-              ? tablesRef.current()
-              : tablesRef.current;
-          let domainRowCount = 0;
-          for (const t of resolvedTables) {
-            if (t.name === 'settings') continue;
-            try {
-              const rows = engine.queryRows<{ c: number }>(`SELECT COUNT(*) as c FROM ${t.name}`);
-              domainRowCount += Number(rows[0]?.c || 0);
-            } catch {}
-          }
-          const hydratedKey = baseline.dataset_id
-            ? `${storagePrefix}_hydrated_baseline_${baseline.dataset_id}`
-            : null;
-          const alreadyHydrated =
-            hydratedKey && typeof localStorage !== 'undefined'
-              ? localStorage.getItem(hydratedKey) === '1'
-              : false;
-          if (domainRowCount === 0 && !alreadyHydrated) {
-            const settingsTable = resolvedTables.find((t) => t.name === 'settings');
-            let preservedSettings: any[] = [];
-            if (settingsTable) {
-              try {
-                preservedSettings = settingsTable.exportRows(engine.queryRows);
-              } catch {}
-            }
-            await capturePreSyncSnapshot();
-            await localTransport.hydrateFromLocalBaseline(folder);
-            if (settingsTable && preservedSettings.length > 0) {
-              try {
-                const hydratedSettings = settingsTable.exportRows(engine.queryRows);
-                if (hydratedSettings.length === 0) {
-                  settingsTable.importRows(preservedSettings, engine.executeSql, store);
-                  store.notify();
-                }
-              } catch {}
-            }
-            if (hydratedKey && typeof localStorage !== 'undefined') {
-              localStorage.setItem(hydratedKey, '1');
-            }
-          }
-          await localTransport.pullAndApplyLocalDeltas(folder, baseline.dataset_id);
-          if (autoCompact) {
-            try {
-              const dataDir = await folder.handle?.getDirectoryHandle(constants.DIR_DATA, { create: false });
-              const deltasDir = await dataDir?.getDirectoryHandle(constants.DIR_DELTAS, { create: false });
-              let deltaCount = 0;
-              if (deltasDir) {
-                for await (const entry of (deltasDir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
-                  if (entry.kind === 'file' && entry.name.endsWith('.json') && !entry.name.endsWith('.tmp')) {
-                    deltaCount++;
-                  }
-                }
-              }
-              if (localTransport.isLocalCompactionRequired(baseline, deltaCount)) {
-                await localTransport.compactLocalDeltas(folder);
-              }
-            } catch {}
-          }
+        const datasetId = baseline?.dataset_id ?? 'default';
+        const appliedKey = `${storagePrefix}_local_sync_applied_deltas_${datasetId}`;
+        const hydratedFlagKey = `${storagePrefix}_hydrated_baseline_${datasetId}`;
+        const transport = createLocalSyncTransport(
+          localTransport,
+          folder,
+          baseline,
+          appliedKey,
+        );
+        const resolvedTables =
+          typeof tablesRef.current === 'function'
+            ? tablesRef.current()
+            : tablesRef.current;
+
+        const cycle = await runSyncCycle({
+          transport,
+          engine,
+          store,
+          tables: resolvedTables,
+          isTableEnabled: isTableEnabledRef.current,
+          divergenceGuard,
+          hydratedFlagKey,
+          autoCompact,
+          onBeforeHydrate: capturePreSyncSnapshot,
+        });
+
+        if (cycle.status === 'CONFLICTS') {
+          setConflictPayload(cycle.payload);
+          onConflictsDetectedRef.current?.(cycle.payload);
+          setLocalStatus('SYNCED');
+          return;
         }
 
         if (onAfterSyncRef.current) {
@@ -580,12 +548,14 @@ export function ClientSyncProvider({
       autoCompact,
       captureDailyMilestoneIfMissing,
       capturePreSyncSnapshot,
-      constants,
       diagnostics,
+      divergenceGuard,
       engine,
       localLastSyncKey,
       localTransport,
       refreshCounts,
+      storagePrefix,
+      store,
     ],
   );
 
@@ -702,6 +672,8 @@ export function ClientSyncProvider({
         refreshCounts();
         if (conflictPayload.provider === 'drive' && driveSession && driveEnabled && isOnline) {
           void syncDriveSession(driveSession);
+        } else if (conflictPayload.provider === 'local' && localFolder && localEnabled) {
+          void syncLocalFolder(localFolder);
         }
       } finally {
         setIsResolvingConflicts(false);
@@ -715,9 +687,12 @@ export function ClientSyncProvider({
       driveSession,
       engine,
       isOnline,
+      localEnabled,
+      localFolder,
       refreshCounts,
       storagePrefix,
       syncDriveSession,
+      syncLocalFolder,
     ],
   );
 

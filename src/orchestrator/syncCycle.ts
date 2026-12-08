@@ -12,6 +12,7 @@ import type {
 
 export interface ISyncCycleConflictPayload {
   provider: 'local' | 'drive';
+  appliedDeltasStorageKey?: string;
   conflicts: IRecordConflict[];
   autoMergedCount: number;
   autoMergeableDeltas: IDeltaLog[];
@@ -152,6 +153,7 @@ export async function runSyncCycle(
         status: 'CONFLICTS',
         payload: {
           provider: channel as 'local' | 'drive',
+          appliedDeltasStorageKey: transport.appliedDeltasStorageKey,
           conflicts: detection.conflicts,
           autoMergedCount: detection.autoMergeableDeltas.length,
           autoMergeableDeltas: detection.autoMergeableDeltas,

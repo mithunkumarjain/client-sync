@@ -72,26 +72,28 @@ export async function resolveSyncConflicts(
     payload.provider,
   );
 
-  if (payload.provider === 'drive') {
-    const appliedKey = `${storagePrefix}_gdrive_applied_deltas`;
-    const appliedSet = divergenceGuard.getAppliedDeltaSet(appliedKey);
-    const allRemote = [
-      ...payload.safeRemoteDeltas,
-      ...(payload.autoMergeableDeltas ?? []),
-      ...(payload.conflictedRemoteDeltas ?? []),
-    ];
-    for (const d of allRemote) {
-      for (const token of collectTrackingTokens(d)) {
-        appliedSet.add(token);
-      }
+  const appliedKey =
+    payload.appliedDeltasStorageKey ??
+    (payload.provider === 'drive'
+      ? `${storagePrefix}_gdrive_applied_deltas`
+      : `${storagePrefix}_local_sync_applied_deltas`);
+  const appliedSet = divergenceGuard.getAppliedDeltaSet(appliedKey);
+  const allRemote = [
+    ...payload.safeRemoteDeltas,
+    ...(payload.autoMergeableDeltas ?? []),
+    ...(payload.conflictedRemoteDeltas ?? []),
+  ];
+  for (const d of allRemote) {
+    for (const token of collectTrackingTokens(d)) {
+      appliedSet.add(token);
     }
-    divergenceGuard.saveAppliedDeltaSet(appliedKey, appliedSet);
+  }
+  divergenceGuard.saveAppliedDeltaSet(appliedKey, appliedSet);
 
-    const pendingDrive = engine.getPendingDeltas('drive');
-    for (const pd of pendingDrive) {
-      if (remoteWinnerKeys.has(`${pd.table}:${pd.data?.id}`)) {
-        engine.removePendingDelta('drive', pd.id);
-      }
+  const pendingForChannel = engine.getPendingDeltas(payload.provider);
+  for (const pd of pendingForChannel) {
+    if (remoteWinnerKeys.has(`${pd.table}:${pd.data?.id}`)) {
+      engine.removePendingDelta(payload.provider, pd.id);
     }
   }
 }

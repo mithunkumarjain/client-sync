@@ -261,6 +261,68 @@ export function createLocalTransport(runtime: ISyncProviderRuntime) {
     return descriptor;
   }
 
+  async function readLocalBaselineBuffer(
+    folder: ILocalSyncFolderHandle,
+  ): Promise<Uint8Array | null> {
+    if (!folder.handle) return null;
+    try {
+      const dataDir = await folder.handle.getDirectoryHandle(constants.DIR_DATA, {
+        create: false,
+      });
+      const dbFh = await dataDir.getFileHandle(constants.FILE_LOCAL_BASELINE_SQLITE, {
+        create: false,
+      });
+      const file = await dbFh.getFile();
+      return new Uint8Array(await file.arrayBuffer());
+    } catch {
+      return null;
+    }
+  }
+
+  async function listLocalDeltaEntries(
+    folder: ILocalSyncFolderHandle,
+    appliedSet?: Set<string>,
+  ): Promise<Array<{ delta: IDeltaLog; trackingTokens: string[] }>> {
+    if (!folder.handle) return [];
+    const dataDir = await folder.handle.getDirectoryHandle(constants.DIR_DATA, {
+      create: false,
+    });
+    const deltasDir = await dataDir.getDirectoryHandle(constants.DIR_DELTAS, {
+      create: false,
+    });
+    const entries: Array<{ name: string; handle: FileSystemFileHandle }> = [];
+    for await (const entry of (
+      deltasDir as unknown as { values(): AsyncIterable<FileSystemHandle> }
+    ).values()) {
+      if (
+        entry.kind === 'file' &&
+        entry.name.endsWith('.json') &&
+        !entry.name.endsWith('.tmp')
+      ) {
+        entries.push({
+          name: entry.name,
+          handle: entry as FileSystemFileHandle,
+        });
+      }
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+
+    const results: Array<{ delta: IDeltaLog; trackingTokens: string[] }> = [];
+    for (const entry of entries) {
+      if (appliedSet && appliedSet.has(entry.name)) continue;
+      try {
+        const file = await entry.handle.getFile();
+        const delta = JSON.parse(await file.text()) as IDeltaLog;
+        if (!delta?.id || !delta.table || !delta.action || !delta.data?.id) continue;
+        if (appliedSet && appliedSet.has(delta.id)) continue;
+        results.push({ delta, trackingTokens: [entry.name, delta.id] });
+      } catch (err) {
+        console.warn(`[client-sync] Skipping unreadable local delta ${entry.name}:`, err);
+      }
+    }
+    return results;
+  }
+
   async function hydrateFromLocalBaseline(
     folder: ILocalSyncFolderHandle,
   ): Promise<boolean> {
@@ -476,9 +538,11 @@ export function createLocalTransport(runtime: ISyncProviderRuntime) {
     requestLocalSyncPermission,
     ensureLocalSyncFolderStructure,
     readLocalBaseline,
+    readLocalBaselineBuffer,
     writeBaselineDescriptorJson,
     writeLocalBaseline,
     hydrateFromLocalBaseline,
+    listLocalDeltaEntries,
     writeLocalDeltaLog,
     pullAndApplyLocalDeltas,
     isLocalCompactionRequired,
