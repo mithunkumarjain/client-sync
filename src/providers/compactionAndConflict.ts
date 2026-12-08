@@ -128,7 +128,9 @@ export function saveAppliedDeltaSet(
   if (!storageKey || typeof localStorage === 'undefined') return;
   try {
     localStorage.setItem(storageKey, JSON.stringify(Array.from(appliedSet)));
-  } catch {}
+  } catch (err) {
+    console.warn('[client-sync] Failed to persist applied delta set:', err);
+  }
 }
 
 export function createDivergenceGuard(runtime: ISyncProviderRuntime) {

@@ -240,13 +240,24 @@ export function createGDriveTransport(runtime: ISyncProviderRuntime) {
     if (isMockToken(accessToken)) return [];
 
     const q = `'${deltasFolderId}' in parents and trashed = false`;
-    const url = `${DRIVE_API_BASE}?q=${encodeURIComponent(q)}&fields=files(id,name,modifiedTime)&pageSize=200&orderBy=name`;
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    checkResponseOk(res, 'List Remote Deltas');
-    const data = (await res.json()) as { files?: Array<{ id: string; name: string }> };
-    const files = (data.files ?? []).filter((f) => f.name.endsWith('.json'));
+    const files: Array<{ id: string; name: string }> = [];
+    let pageToken: string | undefined;
+    do {
+      const pageParam = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+      const url = `${DRIVE_API_BASE}?q=${encodeURIComponent(q)}&fields=nextPageToken,files(id,name,modifiedTime)&pageSize=200&orderBy=name${pageParam}`;
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      checkResponseOk(res, 'List Remote Deltas');
+      const data = (await res.json()) as {
+        nextPageToken?: string;
+        files?: Array<{ id: string; name: string }>;
+      };
+      for (const f of data.files ?? []) {
+        if (f.name.endsWith('.json')) files.push(f);
+      }
+      pageToken = data.nextPageToken;
+    } while (pageToken);
 
     const deltas: Array<IDeltaLog & { _driveFileId?: string; _driveFileName?: string }> = [];
     for (const file of files) {

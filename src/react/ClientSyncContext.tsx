@@ -369,6 +369,8 @@ export function ClientSyncProvider({
   const [driveLastSnapshotDate, setDriveLastSnapshotDate] = useState<string | null>(null);
 
   const [conflictPayload, setConflictPayload] = useState<IClientSyncConflictPayload | null>(null);
+  const conflictPayloadRef = useRef<IClientSyncConflictPayload | null>(null);
+  conflictPayloadRef.current = conflictPayload;
   const [isResolvingConflicts, setIsResolvingConflicts] = useState(false);
 
   const renewalAttemptedRef = useRef(false);
@@ -751,7 +753,7 @@ export function ClientSyncProvider({
         setDriveStatus('OFFLINE');
         return;
       }
-      if (driveSyncingRef.current) return;
+      if (driveSyncingRef.current || conflictPayloadRef.current) return;
       driveSyncingRef.current = true;
       setDriveStatus('SYNCING');
       try {
@@ -878,6 +880,14 @@ export function ClientSyncProvider({
         for (const c of conflictPayload.conflicts) {
           if (decisions[c.recordId] === 'REMOTE') {
             remoteWinnerKeys.add(`${c.table}:${c.recordId}`);
+            if (c.remoteAction !== 'DELETE') {
+              try {
+                engine.executeSql(
+                  'DELETE FROM deleted_records WHERE entity_type = ? AND entity_id = ?',
+                  [c.table, c.recordId],
+                );
+              } catch {}
+            }
             remoteWins.push({
               id: `resolved_${c.recordId}_${Date.now()}`,
               client_id: 'remote_resolution',
@@ -921,6 +931,7 @@ export function ClientSyncProvider({
           }
         }
 
+        conflictPayloadRef.current = null;
         setConflictPayload(null);
         refreshCounts();
         if (conflictPayload.provider === 'drive' && driveSession && driveEnabled && isOnline) {
@@ -945,6 +956,7 @@ export function ClientSyncProvider({
   );
 
   const dismissConflicts = useCallback(() => {
+    conflictPayloadRef.current = null;
     setConflictPayload(null);
   }, []);
 
