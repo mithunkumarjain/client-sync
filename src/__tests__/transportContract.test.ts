@@ -296,4 +296,81 @@ describe('ISyncTransport + runSyncCycle contract', () => {
     expect(res.conflicts.length).toBe(0);
     expect(res.autoMergeableDeltas.length).toBe(1);
   });
+
+  it('coalesces multiple pending/remote deltas per record chronologically without duplicate conflict cards', () => {
+    const store = {
+      items: new Map(),
+      secret_nav: new Map(),
+      clear() {},
+      notify() {},
+    };
+    const tables = [
+      createSyncedTableAdapter<{ id: string; title: string; notes?: string }>({
+        name: 'items',
+        syncPolicy: 'always',
+        columns: [
+          { name: 'title', defaultValue: '' },
+          { name: 'notes', defaultValue: '' },
+        ],
+      }),
+    ];
+    const { divergenceGuard } = createMemoryTransportHarness(
+      tables as unknown as ReturnType<typeof createSyncedTableAdapter>[],
+      store,
+      () => true,
+    );
+
+    const localPending: IDeltaLog[] = [
+      {
+        id: 'l1',
+        client_id: 'dev_a',
+        timestamp: '2026-12-09T01:00:00Z',
+        action: 'UPSERT',
+        table: 'items',
+        data: { id: 'i1', title: 'LocalTitle1', notes: 'n1' },
+      },
+      {
+        id: 'l2',
+        client_id: 'dev_a',
+        timestamp: '2026-12-09T01:02:00Z',
+        action: 'UPSERT',
+        table: 'items',
+        data: { id: 'i1', title: 'LocalTitle2' },
+      },
+    ];
+    const remoteDeltas: IDeltaLog[] = [
+      {
+        id: 'r0_del',
+        client_id: 'dev_b',
+        timestamp: '2026-12-09T00:50:00Z',
+        action: 'DELETE',
+        table: 'items',
+        data: { id: 'i1' },
+      },
+      {
+        id: 'r1',
+        client_id: 'dev_b',
+        timestamp: '2026-12-09T01:01:00Z',
+        action: 'UPSERT',
+        table: 'items',
+        data: { id: 'i1', title: 'RemoteTitle1' },
+      },
+      {
+        id: 'r2',
+        client_id: 'dev_b',
+        timestamp: '2026-12-09T01:03:00Z',
+        action: 'UPSERT',
+        table: 'items',
+        data: { id: 'i1', title: 'RemoteTitle2' },
+      },
+    ];
+
+    const res = divergenceGuard.detectDeltaConflicts(localPending, remoteDeltas);
+    expect(res.conflicts.length).toBe(1);
+    expect(res.conflicts[0].localAction).toBe('UPSERT');
+    expect(res.conflicts[0].remoteAction).toBe('UPSERT');
+    expect(res.conflicts[0].localData.title).toBe('LocalTitle2');
+    expect(res.conflicts[0].remoteData.title).toBe('RemoteTitle2');
+    expect(res.conflictedRemoteDeltas.map((d) => d.id)).toEqual(['r0_del', 'r1', 'r2']);
+  });
 });

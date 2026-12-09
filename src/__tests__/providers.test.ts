@@ -206,4 +206,46 @@ describe('@mithunkumarjain/client-sync/providers', () => {
     expect(gdrive.isCompactionRequired(null, 100)).toBe(true);
     expect(local.isLocalCompactionRequired(null, 5)).toBe(false);
   });
+
+  it('coalesces multiple remote deltas for the same record into one conflict entry while preserving all raw deltas', () => {
+    const result = detectDeltaConflicts(
+      [
+        {
+          id: 'd_local_1',
+          client_id: 'c1',
+          timestamp: '2026-12-06T10:05:00Z',
+          action: 'UPSERT',
+          table: 'items',
+          data: { id: 'i1', title: 'LocalFinal' },
+        },
+      ],
+      [
+        {
+          id: 'd_remote_1',
+          client_id: 'c2',
+          timestamp: '2026-12-06T10:00:00Z',
+          action: 'UPSERT',
+          table: 'items',
+          data: { id: 'i1', title: 'RemoteFirst', notes: 'keep-me' },
+        },
+        {
+          id: 'd_remote_2',
+          client_id: 'c2',
+          timestamp: '2026-12-06T10:02:00Z',
+          action: 'UPSERT',
+          table: 'items',
+          data: { id: 'i1', title: 'RemoteSecond' },
+        },
+      ],
+    );
+
+    expect(result.conflicts).toHaveLength(1);
+    expect(result.conflicts[0].recordId).toBe('i1');
+    expect(result.conflicts[0].remoteData).toEqual({
+      id: 'i1',
+      title: 'RemoteSecond',
+      notes: 'keep-me',
+    });
+    expect(result.conflictedRemoteDeltas).toHaveLength(2);
+  });
 });

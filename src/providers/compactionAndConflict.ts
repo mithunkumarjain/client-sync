@@ -26,6 +26,45 @@ export function evaluateDivergence(params: {
   return 'AUTO_MERGEABLE';
 }
 
+function sortDeltasChronologically(deltas: IDeltaLog[]): IDeltaLog[] {
+  return deltas
+    .map((delta, index) => ({ delta, index, ts: Date.parse(delta.timestamp) }))
+    .sort((a, b) => {
+      const aValid = Number.isFinite(a.ts);
+      const bValid = Number.isFinite(b.ts);
+      if (aValid && bValid && a.ts !== b.ts) return a.ts - b.ts;
+      return a.index - b.index;
+    })
+    .map((entry) => entry.delta);
+}
+
+function coalesceDeltasByRecord(
+  deltas: IDeltaLog[],
+): Map<string, { merged: IDeltaLog; rawDeltas: IDeltaLog[] }> {
+  const grouped = new Map<string, { merged: IDeltaLog; rawDeltas: IDeltaLog[] }>();
+  for (const delta of sortDeltasChronologically(deltas)) {
+    const key = `${delta.table}:${delta.data.id}`;
+    const existing = grouped.get(key);
+    if (!existing) {
+      grouped.set(key, {
+        merged: { ...delta, data: { ...delta.data } },
+        rawDeltas: [delta],
+      });
+      continue;
+    }
+    existing.rawDeltas.push(delta);
+    if (delta.action === 'DELETE' || existing.merged.action === 'DELETE') {
+      existing.merged = { ...delta, data: { ...delta.data } };
+    } else {
+      existing.merged = {
+        ...delta,
+        data: { ...existing.merged.data, ...delta.data },
+      };
+    }
+  }
+  return grouped;
+}
+
 export function detectDeltaConflicts(
   localPending: IDeltaLog[],
   remoteDeltas: IDeltaLog[],
@@ -45,10 +84,10 @@ export function detectDeltaConflicts(
     }
   }
 
-  const localByRecord = new Map<string, IDeltaLog>();
-  for (const d of localPending) {
-    localByRecord.set(`${d.table}:${d.data.id}`, d);
-  }
+  const localByRecord = coalesceDeltasByRecord(localPending);
+  const remoteByRecord = coalesceDeltasByRecord(
+    remoteDeltas.filter((remote) => !isResolved(remote)),
+  );
 
   const conflicts: IRecordConflict[] = [];
   const autoMergeableDeltas: IDeltaLog[] = [];
@@ -56,14 +95,13 @@ export function detectDeltaConflicts(
   const conflictedRemoteDeltas: IDeltaLog[] = [];
   const conflictedKeys = new Set<string>();
 
-  for (const remote of remoteDeltas) {
-    if (isResolved(remote)) continue;
-    const key = `${remote.table}:${remote.data.id}`;
-    const local = localByRecord.get(key);
-    if (!local) {
-      safeRemoteDeltas.push(remote);
+  for (const [key, { merged: remote, rawDeltas }] of remoteByRecord.entries()) {
+    const localEntry = localByRecord.get(key);
+    if (!localEntry) {
+      safeRemoteDeltas.push(...rawDeltas);
       continue;
     }
+    const local = localEntry.merged;
 
     const tableAutoMerge = autoMergeByTable.get(remote.table);
     const fieldConflicts: IFieldConflict[] = [];
@@ -87,7 +125,7 @@ export function detectDeltaConflicts(
 
     if (fieldConflicts.length > 0 || local.action !== remote.action) {
       conflictedKeys.add(key);
-      conflictedRemoteDeltas.push(remote);
+      conflictedRemoteDeltas.push(...rawDeltas);
       conflicts.push({
         table: remote.table,
         recordId: remote.data.id,
@@ -104,7 +142,7 @@ export function detectDeltaConflicts(
         remoteData: remote.data,
       });
     } else {
-      autoMergeableDeltas.push(remote);
+      autoMergeableDeltas.push(...rawDeltas);
     }
   }
 
