@@ -8,6 +8,7 @@ import {
   Folder,
   FolderEdit,
   HardDrive,
+  HelpCircle,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -319,7 +320,26 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={cardStyle}>
         <div>
-          <strong style={{ fontSize: '14px', color: 'var(--text-primary, #18181b)' }}>Sync &amp; Storage Settings</strong>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <strong style={{ fontSize: '14px', color: 'var(--text-primary, #18181b)' }}>Sync &amp; Storage Settings</strong>
+            {sync.helpUrls?.sync && (
+              <a
+                href={sync.helpUrls.sync}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Learn more about Sync & Storage Settings"
+                title="Learn more about Sync & Storage Settings"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  color: 'var(--text-muted, #71717a)',
+                  textDecoration: 'none',
+                }}
+              >
+                <HelpCircle size={14} />
+              </a>
+            )}
+          </div>
           <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #71717a)', marginTop: '2px' }}>
             Keep your data backed up and synced across devices.
           </div>
@@ -638,7 +658,26 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
       <div style={cardStyle}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
           <div>
-            <strong style={{ fontSize: '14px', color: 'var(--text-primary, #18181b)' }}>Historic Backups</strong>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <strong style={{ fontSize: '14px', color: 'var(--text-primary, #18181b)' }}>Historic Backups</strong>
+              {sync.helpUrls?.backups && (
+                <a
+                  href={sync.helpUrls.backups}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Learn more about Historic Backups"
+                  title="Learn more about Historic Backups"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    color: 'var(--text-muted, #71717a)',
+                    textDecoration: 'none',
+                  }}
+                >
+                  <HelpCircle size={14} />
+                </a>
+              )}
+            </div>
             <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #71717a)', marginTop: '2px' }}>
               {percentUsed >= 80
                 ? `Storage nearly full: ${usedMb} MB / ${capMb} MB (${percentUsed}%)`

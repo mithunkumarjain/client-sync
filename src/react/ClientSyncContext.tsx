@@ -67,6 +67,11 @@ export interface IManualBackupResult {
   matchedSnapshot?: ISafeSyncSnapshotMetadata;
 }
 
+export interface SyncHelpUrls {
+  sync?: string;
+  backups?: string;
+}
+
 export interface ClientSyncProviderProps {
   appName: string;
   storagePrefix: string;
@@ -77,6 +82,7 @@ export interface ClientSyncProviderProps {
   store: ISyncStore;
   isTableEnabled?: IsTableEnabledPredicate;
   googleClientId?: string;
+  helpUrls?: SyncHelpUrls;
   localPollIntervalMs?: number;
   drivePollIntervalMs?: number;
   debouncePushMs?: number;
@@ -100,6 +106,7 @@ export interface ClientSyncProviderProps {
 export interface IClientSyncContextValue {
   appName: string;
   storagePrefix: string;
+  helpUrls?: SyncHelpUrls;
   isOnline: boolean;
   localEnabled: boolean;
   driveEnabled: boolean;
@@ -167,6 +174,7 @@ export function ClientSyncProvider({
   store,
   isTableEnabled,
   googleClientId = '',
+  helpUrls,
   localPollIntervalMs = DEFAULT_LOCAL_POLL_MS,
   drivePollIntervalMs,
   debouncePushMs = DEFAULT_DEBOUNCE_PUSH_MS,
@@ -1032,6 +1040,7 @@ export function ClientSyncProvider({
     () => ({
       appName,
       storagePrefix,
+      helpUrls,
       isOnline,
       localEnabled,
       driveEnabled,
@@ -1099,6 +1108,7 @@ export function ClientSyncProvider({
       exportActiveDatabaseBuffer,
       getDiagnosticSummary,
       grantLocalPermission,
+      helpUrls,
       isBackingUp,
       isOnline,
       isResolvingConflicts,

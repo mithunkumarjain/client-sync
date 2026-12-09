@@ -6,6 +6,7 @@ import {
   Cloud,
   Folder,
   HardDrive,
+  HelpCircle,
   RefreshCw,
   WifiOff,
 } from 'lucide-react';
@@ -182,13 +183,33 @@ export function SyncStatusPill({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <div
               style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
                 fontSize: '11px',
                 fontWeight: 600,
                 letterSpacing: '0.04em',
                 color: 'var(--text-muted, #71717a)',
               }}
             >
-              SYNC DESTINATIONS
+              <span>SYNC DESTINATIONS</span>
+              {sync.helpUrls?.sync && (
+                <a
+                  href={sync.helpUrls.sync}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Learn more about Sync Destinations"
+                  title="Learn more about Sync Destinations"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    color: 'var(--text-muted, #71717a)',
+                    textDecoration: 'none',
+                  }}
+                >
+                  <HelpCircle size={12} />
+                </a>
+              )}
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
@@ -256,13 +277,33 @@ export function SyncStatusPill({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <div
               style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '5px',
                 fontSize: '11px',
                 fontWeight: 600,
                 letterSpacing: '0.04em',
                 color: 'var(--text-muted, #71717a)',
               }}
             >
-              BACKUP DESTINATIONS
+              <span>BACKUP DESTINATIONS</span>
+              {sync.helpUrls?.backups && (
+                <a
+                  href={sync.helpUrls.backups}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Learn more about Backup Destinations"
+                  title="Learn more about Backup Destinations"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    color: 'var(--text-muted, #71717a)',
+                    textDecoration: 'none',
+                  }}
+                >
+                  <HelpCircle size={12} />
+                </a>
+              )}
             </div>
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>

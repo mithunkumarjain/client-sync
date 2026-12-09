@@ -305,4 +305,39 @@ describe('@mithunkumarjain/client-sync/react v0.3.0', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByTestId('sync-setup-wizard')).toBeNull();
   });
+
+  it('renders product-specific helpUrls in SyncStatusPill and SyncAndBackupsPanel when provided', () => {
+    const { store, tables, engine } = createSetup();
+    render(
+      <ClientSyncProvider
+        appName="SelfTally"
+        storagePrefix="selftally"
+        engine={engine}
+        tables={tables}
+        store={store}
+        helpUrls={{
+          sync: 'https://selftally.com/docs/sync',
+          backups: 'https://selftally.com/docs/backups',
+        }}
+      >
+        <SyncStatusPill />
+        <SyncAndBackupsPanel />
+      </ClientSyncProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sync Destinations Status' }));
+
+    expect(
+      screen.getByRole('link', { name: 'Learn more about Sync Destinations' }).getAttribute('href'),
+    ).toBe('https://selftally.com/docs/sync');
+    expect(
+      screen.getByRole('link', { name: 'Learn more about Backup Destinations' }).getAttribute('href'),
+    ).toBe('https://selftally.com/docs/backups');
+    expect(
+      screen.getByRole('link', { name: 'Learn more about Sync & Storage Settings' }).getAttribute('href'),
+    ).toBe('https://selftally.com/docs/sync');
+    expect(
+      screen.getByRole('link', { name: 'Learn more about Historic Backups' }).getAttribute('href'),
+    ).toBe('https://selftally.com/docs/backups');
+  });
 });
