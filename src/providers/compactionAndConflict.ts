@@ -188,7 +188,7 @@ export function createDivergenceGuard(runtime: ISyncProviderRuntime) {
   ): number {
     const tables = resolveRuntimeTables(runtime.tables);
     let applied = 0;
-    for (const delta of deltas) {
+    for (const delta of sortDeltasChronologically(deltas)) {
       const tableDef = tables.find((t) => t.name === delta.table);
       if (
         !tableDef ||
@@ -211,7 +211,7 @@ export function createDivergenceGuard(runtime: ISyncProviderRuntime) {
           delta.data.id,
           runtime.engine.executeSql,
           runtime.store,
-          delta.data,
+          { ...(delta.data ?? {}), _deltaTimestamp: delta.timestamp },
         );
         applied++;
       }

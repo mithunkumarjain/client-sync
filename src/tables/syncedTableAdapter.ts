@@ -202,13 +202,28 @@ export function createSyncedTableAdapter<T extends { id: string }>(
     },
     applyRemoteDelete: (id, executeSql, store, data) => {
       const queryRowsFn = resolveQueryRunner(explicitQueryRows);
+      const deleteTs = data?._deltaTimestamp || data?.deleted_at || data?.updated_at;
+      const deleteMs = deleteTs ? Date.parse(String(deleteTs)) : Number.NaN;
+      if (Number.isFinite(deleteMs)) {
+        const existing = queryRowsFn<{ updated_at?: string; created_at?: string }>(
+          `SELECT * FROM ${name} WHERE id = ?`,
+          [id],
+        )[0];
+        const existingTs = existing?.updated_at || existing?.created_at;
+        const existingMs = existingTs ? Date.parse(String(existingTs)) : Number.NaN;
+        if (Number.isFinite(existingMs) && existingMs > deleteMs) {
+          return;
+        }
+      }
       if (beforeRemoteDelete) {
         beforeRemoteDelete(id, queryRowsFn, data);
       }
       executeSql(`DELETE FROM ${name} WHERE id = ?`, [id]);
+      const recordedDeletedAt =
+        deleteTs && Number.isFinite(deleteMs) ? String(deleteTs) : new Date().toISOString();
       executeSql(
         'INSERT OR REPLACE INTO deleted_records (entity_type, entity_id, deleted_at) VALUES (?, ?, ?)',
-        [name, id, new Date().toISOString()],
+        [name, id, recordedDeletedAt],
       );
       const storeMap = getStoreMap ? getStoreMap(store) : undefined;
       if (storeMap) {

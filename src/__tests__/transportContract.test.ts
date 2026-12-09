@@ -373,4 +373,72 @@ describe('ISyncTransport + runSyncCycle contract', () => {
     expect(res.conflicts[0].remoteData.title).toBe('RemoteTitle2');
     expect(res.conflictedRemoteDeltas.map((d) => d.id)).toEqual(['r0_del', 'r1', 'r2']);
   });
+
+  it('applies deltas in FIFO order and skips stale DELETE older than existing updated_at', async () => {
+    const store = {
+      items: new Map<string, ItemRow>(),
+      secret_nav: new Map<string, SecretNavRow>(),
+      clear() {
+        this.items.clear();
+      },
+      notify() {},
+    };
+    const tables = [
+      createSyncedTableAdapter<ItemRow>({
+        name: 'items',
+        syncPolicy: 'always',
+        columns: [
+          { name: 'title', defaultValue: '' },
+          { name: 'updated_at', defaultValue: '' },
+        ],
+        getStoreMap: (s) => s.items,
+      }),
+    ];
+    const { engine, divergenceGuard } = createMemoryTransportHarness(
+      tables as unknown as ReturnType<typeof createSyncedTableAdapter>[],
+      store,
+      () => true,
+    );
+    await engine.initSqliteDb();
+
+    // Out-of-order batch: 08:05 UPSERT listed before 08:00 DELETE
+    divergenceGuard.applyDeltaList(
+      [
+        {
+          id: 'd_new',
+          client_id: 'dev_b',
+          timestamp: '2026-12-09T08:05:00Z',
+          action: 'UPSERT',
+          table: 'items',
+          data: { id: 'spy', title: 'SPY', updated_at: '2026-12-09T08:05:00Z' },
+        },
+        {
+          id: 'd_old_del',
+          client_id: 'dev_b',
+          timestamp: '2026-12-09T08:00:00Z',
+          action: 'DELETE',
+          table: 'items',
+          data: { id: 'spy' },
+        },
+      ],
+      'drive',
+    );
+    expect(store.items.get('spy')?.title).toBe('SPY');
+
+    // Late-arriving 08:02 DELETE must not wipe out existing 08:05 record
+    divergenceGuard.applyDeltaList(
+      [
+        {
+          id: 'd_late_del',
+          client_id: 'dev_c',
+          timestamp: '2026-12-09T08:02:00Z',
+          action: 'DELETE',
+          table: 'items',
+          data: { id: 'spy' },
+        },
+      ],
+      'drive',
+    );
+    expect(store.items.get('spy')?.title).toBe('SPY');
+  });
 });

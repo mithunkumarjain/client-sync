@@ -30,7 +30,23 @@ export class PendingDeltaQueue {
     this.legacyPendingDeltasKey = options.legacyPendingDeltasKey;
     this.tables = options.tables ?? [];
     this.isTableEnabled = options.isTableEnabled;
-    this.clientId = `client_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const clientIdKey = `${this.pendingDeltasPrefix}_client_id`;
+    let persistedClientId: string | null = null;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        persistedClientId = localStorage.getItem(clientIdKey);
+      } catch {}
+    }
+    if (persistedClientId && persistedClientId.trim()) {
+      this.clientId = persistedClientId;
+    } else {
+      this.clientId = `client_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem(clientIdKey, this.clientId);
+        } catch {}
+      }
+    }
 
     const initialChannels = options.channels ?? ['local', 'drive'];
     for (const ch of initialChannels) {
