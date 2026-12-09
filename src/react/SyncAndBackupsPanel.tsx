@@ -365,7 +365,7 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
                         {sync.localFolderName || 'Connected'}
                       </span>
                       {sync.localStatus === 'NEEDS_PERMISSION'
-                        ? ' · Browser paused access after reload (1-click resume).'
+                        ? ' · Browser paused access after reload — click Resume Access (choose "Allow on every visit" if prompted).'
                         : ` · Last sync: ${formatTimestamp(sync.lastLocalSyncAt)}`}
                     </>
                   )}
@@ -833,8 +833,24 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
                 <div style={{ fontSize: '15px', lineHeight: 1.55, color: 'var(--text-secondary, #52525b)' }}>
                   {setupWizard.provider === 'drive'
                     ? 'A Google window will open asking you to allow access to your private app folder. We cannot see or edit any other files in your Drive.'
-                    : 'Your browser will ask you to pick a subfolder and allow edit access. Tip: Pick a dedicated subfolder (like PortBlendSync) rather than Documents or Desktop root.'}
+                    : 'Your browser will ask you to pick a subfolder and allow edit access.'}
                 </div>
+                {setupWizard.provider === 'local' && (
+                  <div
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--warning-border, rgba(217, 119, 6, 0.35))',
+                      background: 'var(--warning-bg, rgba(217, 119, 6, 0.14))',
+                      color: 'var(--text-primary, #18181b)',
+                      fontSize: '13.5px',
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    <strong style={{ color: 'var(--warning, #d97706)' }}>Tip:</strong> Pick a dedicated subfolder (not Documents or Desktop root), and{' '}
+                    <strong>if prompted, choose &ldquo;Allow on every visit&rdquo;</strong> so you are not asked again after reload.
+                  </div>
+                )}
                 {sync.lastError && (
                   <div
                     role="alert"
