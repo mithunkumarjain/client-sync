@@ -5,7 +5,11 @@ import type {
   ILocalSyncFolderHandle,
 } from './localTransport.js';
 import { resolveRuntimeTables, type ISyncProviderRuntime } from './runtime.js';
-import type { SyncedTableDefinition, SyncProviderChannel } from '../types/index.js';
+import type {
+  ConflictStrategy,
+  SyncedTableDefinition,
+  SyncProviderChannel,
+} from '../types/index.js';
 import type {
   DivergenceStatus,
   IDeltaLog,
@@ -76,11 +80,16 @@ export function detectDeltaConflicts(
   safeRemoteDeltas: IDeltaLog[];
   localOnlyDeltas: IDeltaLog[];
   conflictedRemoteDeltas: IDeltaLog[];
+  supersededLocalKeys: string[];
 } {
   const autoMergeByTable = new Map<string, Set<string>>();
+  const conflictStrategyByTable = new Map<string, ConflictStrategy>();
   for (const t of tables) {
     if (t.autoMergeFields && t.autoMergeFields.length > 0) {
       autoMergeByTable.set(t.name, new Set(t.autoMergeFields));
+    }
+    if (t.conflictStrategy) {
+      conflictStrategyByTable.set(t.name, t.conflictStrategy);
     }
   }
 
@@ -94,6 +103,7 @@ export function detectDeltaConflicts(
   const safeRemoteDeltas: IDeltaLog[] = [];
   const conflictedRemoteDeltas: IDeltaLog[] = [];
   const conflictedKeys = new Set<string>();
+  const supersededLocalKeys = new Set<string>();
 
   for (const [key, { merged: remote, rawDeltas }] of remoteByRecord.entries()) {
     const localEntry = localByRecord.get(key);
@@ -102,6 +112,20 @@ export function detectDeltaConflicts(
       continue;
     }
     const local = localEntry.merged;
+
+    if (conflictStrategyByTable.get(remote.table) === 'lww') {
+      const remoteMs = Date.parse(remote.timestamp || '');
+      const localMs = Date.parse(local.timestamp || '');
+      const remoteWins =
+        Number.isFinite(remoteMs) && Number.isFinite(localMs)
+          ? remoteMs >= localMs
+          : true;
+      if (remoteWins) {
+        autoMergeableDeltas.push(...rawDeltas);
+        supersededLocalKeys.add(key);
+      }
+      continue;
+    }
 
     const tableAutoMerge = autoMergeByTable.get(remote.table);
     const fieldConflicts: IFieldConflict[] = [];
@@ -146,9 +170,10 @@ export function detectDeltaConflicts(
     }
   }
 
-  const localOnlyDeltas = localPending.filter(
-    (d) => !conflictedKeys.has(`${d.table}:${d.data.id}`),
-  );
+  const localOnlyDeltas = localPending.filter((d) => {
+    const k = `${d.table}:${d.data.id}`;
+    return !conflictedKeys.has(k) && !supersededLocalKeys.has(k);
+  });
 
   return {
     conflicts,
@@ -156,6 +181,7 @@ export function detectDeltaConflicts(
     safeRemoteDeltas,
     localOnlyDeltas,
     conflictedRemoteDeltas,
+    supersededLocalKeys: Array.from(supersededLocalKeys),
   };
 }
 

@@ -441,4 +441,80 @@ describe('ISyncTransport + runSyncCycle contract', () => {
     );
     expect(store.items.get('spy')?.title).toBe('SPY');
   });
+
+  it('resolves UPSERT vs DELETE automatically without modal when conflictStrategy is lww', async () => {
+    const store = {
+      items: new Map<string, ItemRow>(),
+      secret_nav: new Map<string, SecretNavRow>(),
+      clear() {
+        this.items.clear();
+      },
+      notify() {},
+    };
+    const tables = [
+      createSyncedTableAdapter<ItemRow>({
+        name: 'items',
+        syncPolicy: 'always',
+        conflictStrategy: 'lww',
+        columns: [
+          { name: 'title', defaultValue: '' },
+          { name: 'updated_at', defaultValue: '' },
+        ],
+        getStoreMap: (s) => s.items,
+      }),
+    ];
+    const { engine, divergenceGuard } = createMemoryTransportHarness(
+      tables as unknown as ReturnType<typeof createSyncedTableAdapter>[],
+      store,
+      () => true,
+    );
+    await engine.initSqliteDb();
+
+    engine.logLocalMutation('UPSERT', 'items', {
+      id: 'aapl',
+      title: 'AAPL',
+      updated_at: '2026-12-09T09:00:00Z',
+    });
+
+    const remoteNewerDelete: IDeltaLog = {
+      id: 'rem_del_newer',
+      client_id: 'other_device',
+      timestamp: '2099-01-01T00:00:00Z',
+      action: 'DELETE',
+      table: 'items',
+      data: { id: 'aapl' },
+    };
+
+    const pushed: IDeltaLog[] = [];
+    const transport: ISyncTransport = {
+      channel: 'drive',
+      appliedDeltasStorageKey: 'contract_test_lww_applied',
+      async readMasterBaseline() {
+        return null;
+      },
+      async writeMasterBaseline() {},
+      async listRemoteDeltas() {
+        return [{ delta: remoteNewerDelete, trackingTokens: ['rem_del_newer'] }];
+      },
+      async pushDelta(d) {
+        pushed.push(d);
+        return [d.id];
+      },
+    };
+
+    const res = await runSyncCycle({
+      transport,
+      engine,
+      store,
+      tables,
+      divergenceGuard,
+      hydratedFlagKey: 'contract_test_lww_hydrated',
+      autoCompact: false,
+    });
+
+    expect(res.status).toBe('SYNCED');
+    expect(pushed.length).toBe(0);
+    expect(store.items.has('aapl')).toBe(false);
+    expect(engine.getPendingDeltas('drive').length).toBe(0);
+  });
 });

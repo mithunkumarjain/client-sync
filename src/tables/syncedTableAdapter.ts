@@ -61,6 +61,7 @@ export function createSyncedTableAdapter<T extends { id: string }>(
     name,
     syncPolicy = 'always',
     autoMergeFields,
+    conflictStrategy,
     columns: rawColumns,
     parseColumns = false,
     mapRowToEntity: explicitMapRowToEntity,
@@ -100,6 +101,7 @@ export function createSyncedTableAdapter<T extends { id: string }>(
     name,
     syncPolicy,
     autoMergeFields,
+    conflictStrategy,
     exportRows: (queryRowsFn) => queryRowsFn(`SELECT * FROM ${name}`),
     importRows: (rows, executeSql, store) => {
       executeSql(`DELETE FROM ${name};`);

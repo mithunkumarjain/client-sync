@@ -145,6 +145,9 @@ export async function runSyncCycle(
     }
   }
 
+  let pendingToPush = scopedPending;
+  let foreignToApply = scopedForeign;
+
   if (scopedForeign.length > 0 && scopedPending.length > 0) {
     const detection = divergenceGuard.detectDeltaConflicts(
       scopedPending,
@@ -167,10 +170,23 @@ export async function runSyncCycle(
         },
       };
     }
+    const supersededSet = new Set(detection.supersededLocalKeys ?? []);
+    if (supersededSet.size > 0) {
+      for (const d of scopedPending) {
+        if (supersededSet.has(`${d.table}:${d.data?.id}`)) {
+          engine.removePendingDelta(channel, d.id);
+        }
+      }
+    }
+    pendingToPush = detection.localOnlyDeltas;
+    foreignToApply = [
+      ...detection.safeRemoteDeltas,
+      ...detection.autoMergeableDeltas,
+    ];
   }
 
   let pushedCount = 0;
-  for (const delta of scopedPending) {
+  for (const delta of pendingToPush) {
     const tokens = await transport.pushDelta(delta);
     for (const token of tokens) appliedSet.add(token);
     engine.removePendingDelta(channel, delta.id);
@@ -178,8 +194,8 @@ export async function runSyncCycle(
   }
 
   let appliedCount = 0;
-  if (scopedForeign.length > 0) {
-    appliedCount = divergenceGuard.applyDeltaList(scopedForeign, channel);
+  if (foreignToApply.length > 0) {
+    appliedCount = divergenceGuard.applyDeltaList(foreignToApply, channel);
   }
 
   const tokensByDeltaId = new Map(remoteEntries.map((e) => [e.delta.id, e.trackingTokens]));

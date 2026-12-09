@@ -2,6 +2,8 @@ export type SyncProviderChannel = 'local' | 'drive' | 'dropbox' | 'onedrive' | (
 
 export type SyncPolicy = 'always' | 'optional' | 'local_only';
 
+export type ConflictStrategy = 'prompt' | 'lww';
+
 export type TableSyncMode = 'push' | 'pull' | 'export' | 'import' | 'digest';
 
 export interface TableSyncContext {
@@ -60,6 +62,7 @@ export interface SyncedTableDefinition {
   name: string;
   syncPolicy?: SyncPolicy;
   autoMergeFields?: string[];
+  conflictStrategy?: ConflictStrategy;
   exportRows: (queryRows: SqlQueryRunner) => any[];
   importRows: (
     rows: any[],
@@ -96,6 +99,7 @@ export interface SyncedTableAdapterOptions<T extends { id: string }> {
   name: string;
   syncPolicy?: SyncPolicy;
   autoMergeFields?: string[];
+  conflictStrategy?: ConflictStrategy;
   columns: (string | SyncedTableColumnDefinition)[];
   parseColumns?: boolean;
   mapRowToEntity?: (row: Record<string, unknown>) => T;
