@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -122,13 +122,14 @@ function formatTimestamp(iso: string | null): string {
 const primaryBtnStyle: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
+  justifyContent: 'center',
   gap: '6px',
-  padding: '6px 12px',
-  borderRadius: '6px',
+  padding: '7px 12px',
+  borderRadius: '7px',
   border: '1px solid transparent',
   background: 'var(--primary, #2563eb)',
   color: 'var(--primary-text, #ffffff)',
-  fontSize: '12px',
+  fontSize: '12.5px',
   fontWeight: 600,
   cursor: 'pointer',
   lineHeight: 1.3,
@@ -137,13 +138,14 @@ const primaryBtnStyle: React.CSSProperties = {
 const secondaryBtnStyle: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
+  justifyContent: 'center',
   gap: '6px',
-  padding: '6px 12px',
-  borderRadius: '6px',
+  padding: '7px 12px',
+  borderRadius: '7px',
   border: '1px solid var(--border-color, #d4d4d8)',
   background: 'var(--bg-card, #ffffff)',
   color: 'var(--text-primary, #18181b)',
-  fontSize: '12px',
+  fontSize: '12.5px',
   fontWeight: 500,
   cursor: 'pointer',
   lineHeight: 1.3,
@@ -152,13 +154,14 @@ const secondaryBtnStyle: React.CSSProperties = {
 const ghostBtnStyle: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
+  justifyContent: 'center',
   gap: '6px',
-  padding: '6px 8px',
-  borderRadius: '6px',
+  padding: '7px 10px',
+  borderRadius: '7px',
   border: '1px solid var(--border-color, #e4e4e7)',
   background: 'transparent',
   color: 'var(--text-secondary, #52525b)',
-  fontSize: '12px',
+  fontSize: '12.5px',
   fontWeight: 500,
   cursor: 'pointer',
   lineHeight: 1.3,
@@ -231,6 +234,32 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [pendingRestore, setPendingRestore] = useState<ISafeSyncSnapshotMetadata | null>(null);
+  const [manageLocal, setManageLocal] = useState(false);
+  const [manageDrive, setManageDrive] = useState(false);
+  const folderNoteKey = `${sync.storagePrefix}:local_folder_note`;
+  const [folderNote, setFolderNote] = useState<string>(() => {
+    try {
+      return typeof window !== 'undefined' ? window.localStorage.getItem(folderNoteKey) || '' : '';
+    } catch {
+      return '';
+    }
+  });
+  const [editingNote, setEditingNote] = useState(false);
+  const [noteDraft, setNoteDraft] = useState(folderNote);
+  const [setupWizard, setSetupWizard] = useState<{
+    provider: 'local' | 'drive';
+    step: 1 | 2 | 3;
+    connecting: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!setupWizard || setupWizard.step !== 2) return;
+    const isConnected =
+      setupWizard.provider === 'drive' ? sync.driveEnabled : sync.localEnabled;
+    if (isConnected) {
+      setSetupWizard((prev) => (prev ? { ...prev, step: 3, connecting: false } : null));
+    }
+  }, [setupWizard, sync.driveEnabled, sync.localEnabled]);
 
   const totalBytes = sync.snapshots.reduce(
     (sum, s) => sum + Number(s.fileSizeBytes || 0),
@@ -290,121 +319,258 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={cardStyle}>
         <div>
-          <strong style={{ fontSize: '15px' }}>Sync &amp; Storage Settings</strong>
-          <div style={{ fontSize: '12px', color: 'var(--text-muted, #71717a)', marginTop: '2px' }}>
-            Dual-provider delta sync (Local Folder + Google Drive) with SQLite WASM / OPFS persistence.
+          <strong style={{ fontSize: '14px', color: 'var(--text-primary, #18181b)' }}>Sync &amp; Storage Settings</strong>
+          <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #71717a)', marginTop: '2px' }}>
+            Keep your data backed up and synced across devices.
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <div
-            style={{
-              border: '1px solid var(--border-color, #e4e4e7)',
-              borderRadius: '8px',
-              padding: '12px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '8px',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Folder size={16} />
-                  <strong style={{ fontSize: '13px' }}>Local Filesystem Sync</strong>
-                  <span style={statusBadgeStyle(sync.localStatus)}>{sync.localStatus}</span>
+        <div
+          style={{
+            border: '1px solid var(--border-color, #e4e4e7)',
+            borderRadius: '10px',
+            overflow: 'hidden',
+          }}
+        >
+          {/* Row 1: Local Filesystem Sync */}
+          <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <div style={{ minWidth: '220px', flex: '1 1 260px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <Folder size={15} />
+                  <strong style={{ fontSize: '13px', color: 'var(--text-primary, #18181b)' }}>Local Filesystem Sync</strong>
+                  <span style={statusBadgeStyle(sync.localStatus)}>
+                    {sync.localStatus === 'NEEDS_PERMISSION'
+                      ? 'PAUSED'
+                      : sync.localStatus === 'OFF'
+                        ? 'Not set up'
+                        : sync.localStatus}
+                  </span>
                 </div>
-                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #71717a)', marginTop: '2px' }}>
-                  Sync via a local directory on this device.
+                <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #71717a)', marginTop: '2px', lineHeight: 1.45 }}>
+                  {!sync.localEnabled ? (
+                    'Keep a synced copy in a folder on this device.'
+                  ) : (
+                    <>
+                      <span
+                        title={`Selected folder: ${sync.localFolderName || 'Connected'} (browsers hide full disk path for privacy). Use Manage → Change Folder to switch.`}
+                        style={{
+                          textDecoration: 'underline dotted',
+                          cursor: 'help',
+                          fontWeight: 600,
+                          color: 'var(--text-primary, #18181b)',
+                        }}
+                      >
+                        {folderNote ? `${folderNote} / ` : ''}
+                        {sync.localFolderName || 'Connected'}
+                      </span>
+                      {sync.localStatus === 'NEEDS_PERMISSION'
+                        ? ' · Browser paused access after reload (1-click resume).'
+                        : ` · Last sync: ${formatTimestamp(sync.lastLocalSyncAt)}`}
+                    </>
+                  )}
                 </div>
               </div>
-              <ToggleSwitch
-                checked={sync.localEnabled}
-                label="Toggle Local Filesystem Sync"
-                onChange={(next) => void sync.setLocalSyncEnabled(next)}
-              />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', paddingTop: '4px', borderTop: '1px solid var(--border-color, #f4f4f5)' }}>
-              <div style={{ fontSize: '12px', color: 'var(--text-secondary, #52525b)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                  <span>Folder:</span>
-                  <span style={chipMetaStyle}>{sync.localFolderName || 'Not connected'}</span>
-                </span>
-                <span>Last sync: {formatTimestamp(sync.lastLocalSyncAt)}</span>
-              </div>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                <button type="button" style={secondaryBtnStyle} onClick={() => void sync.changeLocalFolder()}>
-                  <FolderEdit size={13} />
-                  {sync.localFolderName ? 'Change Folder' : 'Select Folder'}
-                </button>
-                {sync.localEnabled && (
-                  <button type="button" style={secondaryBtnStyle} onClick={() => void sync.syncLocalNow()}>
-                    <RefreshCw size={13} />
-                    Sync Now
+              <div style={{ display: 'flex', gap: '6px', flexShrink: 0, alignItems: 'center' }}>
+                {!sync.localEnabled ? (
+                  <button
+                    type="button"
+                    style={primaryBtnStyle}
+                    aria-label="Set Up Local Filesystem Sync"
+                    onClick={() => setSetupWizard({ provider: 'local', step: 1, connecting: false })}
+                  >
+                    Set Up
                   </button>
+                ) : sync.localStatus === 'NEEDS_PERMISSION' ? (
+                  <>
+                    <button
+                      type="button"
+                      style={primaryBtnStyle}
+                      onClick={() => void sync.grantLocalPermission()}
+                    >
+                      Resume Access
+                    </button>
+                    <button
+                      type="button"
+                      style={ghostBtnStyle}
+                      onClick={() => setManageLocal((p) => !p)}
+                    >
+                      Manage
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" style={secondaryBtnStyle} onClick={() => void sync.syncLocalNow()}>
+                      <RefreshCw size={13} />
+                      Sync Now
+                    </button>
+                    <button
+                      type="button"
+                      style={ghostBtnStyle}
+                      onClick={() => setManageLocal((p) => !p)}
+                    >
+                      Manage
+                    </button>
+                  </>
                 )}
-                {sync.localEnabled && (
-                  <button type="button" style={ghostBtnStyle} onClick={() => void sync.disconnectLocal()}>
+              </div>
+            </div>
+            {sync.localEnabled && manageLocal && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '8px', borderTop: '1px solid var(--border-color, #f4f4f5)' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    style={secondaryBtnStyle}
+                    onClick={() => void sync.changeLocalFolder()}
+                  >
+                    <FolderEdit size={13} />
+                    Change Folder
+                  </button>
+                  <button
+                    type="button"
+                    style={secondaryBtnStyle}
+                    onClick={() => {
+                      setNoteDraft(folderNote);
+                      setEditingNote((p) => !p);
+                    }}
+                  >
+                    Edit Location Note
+                  </button>
+                  <button
+                    type="button"
+                    style={ghostBtnStyle}
+                    onClick={() => {
+                      setManageLocal(false);
+                      setEditingNote(false);
+                      void sync.disconnectLocal();
+                    }}
+                  >
                     Disconnect
                   </button>
+                </div>
+                {editingNote && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    <input
+                      type="text"
+                      value={noteDraft}
+                      onChange={(e) => setNoteDraft(e.target.value)}
+                      placeholder="e.g. OneDrive, Desktop"
+                      aria-label="Local folder location note"
+                      style={{
+                        padding: '5px 8px',
+                        borderRadius: '6px',
+                        border: '1px solid var(--border-color, #d4d4d8)',
+                        background: 'var(--bg-card, #ffffff)',
+                        color: 'var(--text-primary, #18181b)',
+                        fontSize: '12px',
+                        width: '180px',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      style={primaryBtnStyle}
+                      onClick={() => {
+                        const trimmed = noteDraft.trim();
+                        setFolderNote(trimmed);
+                        try {
+                          if (typeof window !== 'undefined') {
+                            if (trimmed) window.localStorage.setItem(folderNoteKey, trimmed);
+                            else window.localStorage.removeItem(folderNoteKey);
+                          }
+                        } catch {
+                          // ignore storage errors
+                        }
+                        setEditingNote(false);
+                      }}
+                    >
+                      Save
+                    </button>
+                  </div>
                 )}
               </div>
-            </div>
+            )}
           </div>
 
+          {/* Row 2: Google Drive Sync */}
           <div
             style={{
-              border: '1px solid var(--border-color, #e4e4e7)',
-              borderRadius: '8px',
-              padding: '12px',
+              padding: '12px 14px',
+              borderTop: '1px solid var(--border-color, #e4e4e7)',
               display: 'flex',
               flexDirection: 'column',
               gap: '8px',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Cloud size={16} />
-                  <strong style={{ fontSize: '13px' }}>Google Drive Sync</strong>
-                  <span style={statusBadgeStyle(sync.driveStatus)}>{sync.driveStatus}</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+              <div style={{ minWidth: '220px', flex: '1 1 260px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <Cloud size={15} />
+                  <strong style={{ fontSize: '13px', color: 'var(--text-primary, #18181b)' }}>Google Drive Sync</strong>
+                  <span style={statusBadgeStyle(sync.driveStatus)}>
+                    {sync.driveStatus === 'OFF' ? 'Not set up' : sync.driveStatus}
+                  </span>
+                  {!sync.driveEnabled && (
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        padding: '2px 8px',
+                        borderRadius: '9999px',
+                        color: 'var(--primary, #2563eb)',
+                        background: 'var(--primary-soft, rgba(37, 99, 235, 0.10))',
+                      }}
+                    >
+                      Recommended
+                    </span>
+                  )}
                 </div>
-                <div style={{ fontSize: '11.5px', color: 'var(--text-muted, #71717a)', marginTop: '2px' }}>
-                  Sync encrypted-at-rest deltas to your Google Drive App_Data folder.
+                <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #71717a)', marginTop: '2px', lineHeight: 1.45 }}>
+                  {!sync.driveEnabled
+                    ? 'Sync encrypted data to a private Google Drive app folder (no reload prompts).'
+                    : `${sync.driveEmail || 'Connected'} · Last sync: ${formatTimestamp(sync.lastDriveSyncAt)}`}
                 </div>
               </div>
-              <ToggleSwitch
-                checked={sync.driveEnabled}
-                label="Toggle Google Drive Sync"
-                onChange={(next) => void sync.setDriveSyncEnabled(next)}
-              />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', paddingTop: '4px', borderTop: '1px solid var(--border-color, #f4f4f5)' }}>
-              <div style={{ fontSize: '12px', color: 'var(--text-secondary, #52525b)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                  <span>Account:</span>
-                  <span style={chipMetaStyle}>{sync.driveEmail || 'Not connected'}</span>
-                </span>
-                <span>Last sync: {formatTimestamp(sync.lastDriveSyncAt)}</span>
-              </div>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                {sync.driveEnabled && (
-                  <button type="button" style={secondaryBtnStyle} onClick={() => void sync.syncDriveNow()}>
-                    <RefreshCw size={13} />
-                    Sync Now
-                  </button>
-                )}
-                {sync.driveEnabled ? (
-                  <button type="button" style={ghostBtnStyle} onClick={() => sync.disconnectDrive()}>
-                    Disconnect
+              <div style={{ display: 'flex', gap: '6px', flexShrink: 0, alignItems: 'center' }}>
+                {!sync.driveEnabled ? (
+                  <button
+                    type="button"
+                    style={primaryBtnStyle}
+                    aria-label="Connect Google Drive"
+                    onClick={() => setSetupWizard({ provider: 'drive', step: 1, connecting: false })}
+                  >
+                    Set Up
                   </button>
                 ) : (
-                  <button type="button" style={secondaryBtnStyle} onClick={() => void sync.connectDrive()}>
-                    Connect Google Drive
-                  </button>
+                  <>
+                    <button type="button" style={secondaryBtnStyle} onClick={() => void sync.syncDriveNow()}>
+                      <RefreshCw size={13} />
+                      Sync Now
+                    </button>
+                    <button
+                      type="button"
+                      style={ghostBtnStyle}
+                      onClick={() => setManageDrive((p) => !p)}
+                    >
+                      Manage
+                    </button>
+                  </>
                 )}
               </div>
             </div>
+            {sync.driveEnabled && manageDrive && (
+              <div style={{ display: 'flex', gap: '8px', paddingTop: '8px', borderTop: '1px solid var(--border-color, #f4f4f5)' }}>
+                <button
+                  type="button"
+                  style={ghostBtnStyle}
+                  onClick={() => {
+                    setManageDrive(false);
+                    sync.disconnectDrive();
+                  }}
+                >
+                  Disconnect
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -470,12 +636,13 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
       {privacySection}
 
       <div style={cardStyle}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
           <div>
-            <strong style={{ fontSize: '15px' }}>Historic Backups</strong>
-            <div style={{ fontSize: '12px', color: 'var(--text-muted, #71717a)' }}>
-              Storage Used: {usedMb} MB / {capMb} MB Cap ({percentUsed}%) · Keeps {VAULT_CONFIG.MAX_DAILY_SNAPSHOTS} Daily,{' '}
-              {VAULT_CONFIG.MAX_MANUAL_SNAPSHOTS} Manual
+            <strong style={{ fontSize: '14px', color: 'var(--text-primary, #18181b)' }}>Historic Backups</strong>
+            <div style={{ fontSize: '12.5px', color: 'var(--text-muted, #71717a)', marginTop: '2px' }}>
+              {percentUsed >= 80
+                ? `Storage nearly full: ${usedMb} MB / ${capMb} MB (${percentUsed}%)`
+                : 'Automatic daily & manual safety copies'}
             </div>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -488,9 +655,14 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
               <Plus size={13} />
               {busyAction === 'manual' ? 'Creating...' : 'Create Manual Backup'}
             </button>
-            <button type="button" style={secondaryBtnStyle} onClick={() => sync.downloadRawDatabase()}>
+            <button
+              type="button"
+              style={secondaryBtnStyle}
+              title="Download raw SQLite database backup (.sqlite)"
+              onClick={() => sync.downloadRawDatabase()}
+            >
               <HardDrive size={13} />
-              Download Raw Database (.sqlite)
+              Export Backup File
             </button>
             <button
               type="button"
@@ -504,7 +676,7 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
         </div>
 
         {statusMessage && (
-          <div style={{ fontSize: '12px', color: 'var(--primary, #2563eb)', fontWeight: 500 }}>
+          <div style={{ fontSize: '12.5px', color: 'var(--primary, #2563eb)', fontWeight: 500 }}>
             {statusMessage}
           </div>
         )}
@@ -521,60 +693,69 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
               : sync.snapshots;
           return (
             <>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
-                <thead>
-                  <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--border-color, #e4e4e7)', color: 'var(--text-secondary, #52525b)' }}>
-                    <th style={{ padding: '8px 4px', fontWeight: 600 }}>Type</th>
-                    <th style={{ padding: '8px 4px', fontWeight: 600 }}>Date / Backup</th>
-                    <th style={{ padding: '8px 4px', fontWeight: 600 }}>State</th>
-                    <th style={{ padding: '8px 4px', fontWeight: 600 }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleSnapshots.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} style={{ padding: '14px 4px', color: 'var(--text-muted, #71717a)' }}>
-                        {sync.snapshotsLoading ? 'Loading backups...' : 'No backups captured yet.'}
-                      </td>
-                    </tr>
-                  ) : (
-                    visibleSnapshots.map((snap) => (
-                      <tr
-                        key={snap.filename}
-                        style={{ borderBottom: '1px solid var(--border-color, #f4f4f5)' }}
-                      >
-                        <td style={{ padding: '10px 4px' }}>
+              <div
+                style={{
+                  border: '1px solid var(--border-color, #e4e4e7)',
+                  borderRadius: '10px',
+                  overflow: 'hidden',
+                }}
+              >
+                {visibleSnapshots.length === 0 ? (
+                  <div style={{ padding: '16px', fontSize: '15px', color: 'var(--text-muted, #71717a)' }}>
+                    {sync.snapshotsLoading ? 'Loading backups...' : 'No backups captured yet.'}
+                  </div>
+                ) : (
+                  visibleSnapshots.map((snap, idx) => (
+                    <div
+                      key={snap.filename}
+                      style={{
+                        padding: '14px 16px',
+                        borderTop: idx === 0 ? 'none' : '1px solid var(--border-color, #e4e4e7)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '10px',
+                      }}
+                    >
+                      <div style={{ minWidth: '200px', flex: '1 1 240px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                           <span style={snapshotTypeBadgeStyle(snap.type)}>
                             {formatSnapshotTypeLabel(snap.type)}
                           </span>
-                        </td>
-                        <td style={{ padding: '10px 4px' }}>
-                          {snap.dateStr} · {(snap.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB
-                        </td>
-                        <td style={{ padding: '10px 4px', color: 'var(--text-secondary, #52525b)' }}>{formatEntityCounts(snap.entityCounts)}</td>
-                        <td style={{ padding: '10px 4px', display: 'flex', gap: '6px' }}>
-                          <button type="button" style={secondaryBtnStyle} onClick={() => setPendingRestore(snap)}>
-                            <RotateCcw size={12} />
-                            Restore
-                          </button>
-                          <button
-                            type="button"
-                            style={ghostBtnStyle}
-                            onClick={() => {
-                              void sync.readSnapshotBuffer(snap.filename).then((buf) => {
-                                if (buf) triggerSqliteDownload(snap.filename, buf);
-                              });
-                            }}
-                          >
-                            <Download size={12} />
-                            Save .sqlite
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+                          <strong style={{ fontSize: '13px', color: 'var(--text-primary, #18181b)' }}>
+                            {snap.dateStr}
+                          </strong>
+                          <span style={{ fontSize: '12px', color: 'var(--text-muted, #71717a)' }}>
+                            {(snap.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '12.5px', color: 'var(--text-secondary, #52525b)', marginTop: '3px' }}>
+                          {formatEntityCounts(snap.entityCounts)}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <button type="button" style={secondaryBtnStyle} onClick={() => setPendingRestore(snap)}>
+                          <RotateCcw size={13} />
+                          Restore
+                        </button>
+                        <button
+                          type="button"
+                          style={ghostBtnStyle}
+                          onClick={() => {
+                            void sync.readSnapshotBuffer(snap.filename).then((buf) => {
+                              if (buf) triggerSqliteDownload(snap.filename, buf);
+                            });
+                          }}
+                        >
+                          <Download size={13} />
+                          Save .sqlite
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
               {systemCount > 0 && (
                 <div>
                   <button
@@ -593,6 +774,160 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
         })()}
       </div>
 
+      {setupWizard && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="sync-setup-wizard"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.45)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100,
+          }}
+        >
+          <div style={{ ...cardStyle, maxWidth: '520px', width: '92%', padding: '24px', gap: '14px' }}>
+            {setupWizard.step === 1 && (
+              <>
+                <div style={{ fontSize: '13.5px', fontWeight: 500, color: 'var(--text-muted, #71717a)' }}>
+                  Step 1 of 3
+                </div>
+                <strong style={{ fontSize: '19px', color: 'var(--text-primary, #18181b)' }}>
+                  {setupWizard.provider === 'drive'
+                    ? 'Back up and sync with Google Drive'
+                    : 'Sync to a folder on this computer'}
+                </strong>
+                <div style={{ fontSize: '15px', lineHeight: 1.55, color: 'var(--text-secondary, #52525b)' }}>
+                  {setupWizard.provider === 'drive'
+                    ? 'Your data stays on this device. Turning on Google Drive sync lets you access the same data on another browser or computer using a private app folder only this app can see.'
+                    : 'Pick a folder on your device (such as iCloud, OneDrive, or Dropbox) to keep an automatic synced copy of your data.'}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px' }}>
+                  <button type="button" style={secondaryBtnStyle} onClick={() => setSetupWizard(null)}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    style={primaryBtnStyle}
+                    onClick={() => setSetupWizard((prev) => (prev ? { ...prev, step: 2 } : null))}
+                  >
+                    Continue
+                  </button>
+                </div>
+              </>
+            )}
+
+            {setupWizard.step === 2 && (
+              <>
+                <div style={{ fontSize: '13.5px', fontWeight: 500, color: 'var(--text-muted, #71717a)' }}>
+                  Step 2 of 3
+                </div>
+                <strong style={{ fontSize: '19px', color: 'var(--text-primary, #18181b)' }}>
+                  {setupWizard.provider === 'drive'
+                    ? 'Sign in to your Google account'
+                    : 'Choose a sync folder'}
+                </strong>
+                <div style={{ fontSize: '15px', lineHeight: 1.55, color: 'var(--text-secondary, #52525b)' }}>
+                  {setupWizard.provider === 'drive'
+                    ? 'A Google window will open asking you to allow access to your private app folder. We cannot see or edit any other files in your Drive.'
+                    : 'Your browser will ask you to pick a subfolder and allow edit access. Tip: Pick a dedicated subfolder (like PortBlendSync) rather than Documents or Desktop root.'}
+                </div>
+                {sync.lastError && (
+                  <div
+                    role="alert"
+                    data-testid="sync-wizard-error"
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--danger-border, rgba(220, 38, 38, 0.35))',
+                      background: 'var(--danger-bg, rgba(220, 38, 38, 0.12))',
+                      color: 'var(--danger, #dc2626)',
+                      fontSize: '12px',
+                    }}
+                  >
+                    {sync.lastError}
+                  </div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px' }}>
+                  <button
+                    type="button"
+                    style={secondaryBtnStyle}
+                    disabled={setupWizard.connecting}
+                    onClick={() => setSetupWizard((prev) => (prev ? { ...prev, step: 1, connecting: false } : null))}
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    style={primaryBtnStyle}
+                    disabled={setupWizard.connecting}
+                    onClick={async () => {
+                      setSetupWizard((prev) => (prev ? { ...prev, connecting: true } : null));
+                      try {
+                        if (setupWizard.provider === 'drive') {
+                          await sync.connectDrive();
+                        } else {
+                          await sync.changeLocalFolder();
+                        }
+                      } finally {
+                        setSetupWizard((prev) => (prev && prev.step === 2 ? { ...prev, connecting: false } : prev));
+                      }
+                    }}
+                  >
+                    {setupWizard.connecting
+                      ? 'Connecting...'
+                      : setupWizard.provider === 'drive'
+                        ? 'Sign in with Google'
+                        : 'Choose Folder'}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {setupWizard.step === 3 && (
+              <>
+                <div style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--success, #15803d)' }}>
+                  Step 3 of 3 · Ready
+                </div>
+                <strong style={{ fontSize: '19px', color: 'var(--text-primary, #18181b)' }}>
+                  {setupWizard.provider === 'drive'
+                    ? 'Google Drive is connected'
+                    : 'Local folder is connected'}
+                </strong>
+                <div style={{ ...chipMetaStyle, alignSelf: 'flex-start', padding: '6px 10px', fontSize: '13.5px' }}>
+                  {setupWizard.provider === 'drive'
+                    ? `Connected account: ${sync.driveEmail || 'Signed in'}`
+                    : `Selected folder: ${sync.localFolderName || 'Connected'}`}
+                </div>
+                <div style={{ fontSize: '15px', lineHeight: 1.55, color: 'var(--text-secondary, #52525b)' }}>
+                  Your first sync is ready. Future changes will sync automatically in the background.
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', paddingTop: '6px' }}>
+                  <button
+                    type="button"
+                    style={primaryBtnStyle}
+                    onClick={() => {
+                      const prov = setupWizard.provider;
+                      setSetupWizard(null);
+                      if (prov === 'drive') {
+                        void sync.syncDriveNow();
+                      } else {
+                        void sync.syncLocalNow();
+                      }
+                    }}
+                  >
+                    Finish &amp; Sync Now
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {pendingRestore && (
         <div
           style={{
@@ -605,9 +940,9 @@ export function SyncAndBackupsPanel({ privacySection }: SyncAndBackupsPanelProps
             zIndex: 100,
           }}
         >
-          <div style={{ ...cardStyle, maxWidth: '420px', width: '90%' }}>
-            <strong>Confirm Backup Restore</strong>
-            <div style={{ fontSize: '12px', color: 'var(--text-secondary, #52525b)' }}>
+          <div style={{ ...cardStyle, maxWidth: '520px', width: '92%', padding: '26px', gap: '14px' }}>
+            <strong style={{ fontSize: '20px', color: 'var(--text-primary, #18181b)' }}>Confirm Backup Restore</strong>
+            <div style={{ fontSize: '15.5px', lineHeight: 1.55, color: 'var(--text-secondary, #52525b)' }}>
               Restore backup from <strong>{pendingRestore.dateStr}</strong>? A Pre-Restore Undo
               backup of your current state will be captured automatically.
             </div>

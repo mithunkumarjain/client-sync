@@ -89,7 +89,7 @@ describe('@mithunkumarjain/client-sync/react v0.3.0', () => {
     expect(screen.getByText('Private Strategy NAV Privacy Controls')).toBeTruthy();
     expect(screen.getByText('Historic Backups')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Create Manual Backup/i })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /Download Raw Database/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Export Backup File/i })).toBeTruthy();
   });
 
   it('renders ConflictResolutionModal and submits user decisions', async () => {
@@ -152,7 +152,7 @@ describe('@mithunkumarjain/client-sync/react v0.3.0', () => {
     expect(screen.queryByTestId('sync-permission-banner')).toBeNull();
   });
 
-  it('surfaces inline error in SyncAndBackupsPanel and SyncStatusPill when googleClientId is missing', () => {
+  it('surfaces inline error in SyncAndBackupsPanel and SyncStatusPill when googleClientId is missing', async () => {
     const { store, tables, engine } = createSetup();
     render(
       <ClientSyncProvider
@@ -169,6 +169,12 @@ describe('@mithunkumarjain/client-sync/react v0.3.0', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect Google Drive' }));
+    expect(screen.getByText('Back up and sync with Google Drive')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' }));
+
+    const wizardError = await screen.findByTestId('sync-wizard-error');
+    expect(wizardError.textContent).toContain('Google Client ID is not configured');
 
     const panelError = screen.getByTestId('sync-last-error');
     expect(panelError.textContent).toContain('Google Client ID is not configured');
@@ -268,5 +274,35 @@ describe('@mithunkumarjain/client-sync/react v0.3.0', () => {
     expect(pill.textContent).not.toContain('All Synced');
 
     localStorage.clear();
+  });
+
+  it('opens guided GOV.UK-style 3-step setup modal when enabling Local Filesystem Sync', () => {
+    const { store, tables, engine } = createSetup();
+    render(
+      <ClientSyncProvider
+        appName="PortBlend"
+        storagePrefix="portblend"
+        engine={engine}
+        tables={tables}
+        store={store}
+      >
+        <SyncAndBackupsPanel />
+      </ClientSyncProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Set Up Local Filesystem Sync' }));
+    expect(screen.getByTestId('sync-setup-wizard')).toBeTruthy();
+    expect(screen.getByText('Step 1 of 3')).toBeTruthy();
+    expect(screen.getByText('Sync to a folder on this computer')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    expect(screen.getByText('Step 2 of 3')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Choose Folder' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText('Step 1 of 3')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByTestId('sync-setup-wizard')).toBeNull();
   });
 });
